@@ -109,7 +109,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Attest image build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/cross-device-superagent
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -150,7 +150,7 @@ jobs:
           (cd dist/release && sha256sum superagent-worker.mjs manifest.json > SHA256SUMS.txt)
 
       - name: Attest Worker release artifacts
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/release/superagent-worker.mjs
