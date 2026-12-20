@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS build
+FROM node:25-bookworm-slim AS build
 WORKDIR /opt/superagent/superagent-core
 COPY package*.json ./
 # The two harness plugins are devDependencies linked from sibling checkouts
@@ -21,7 +21,7 @@ RUN SUPERAGENT_DEV_BUILD=${SUPERAGENT_DEV_BUILD} npm run build \
  && SUPERAGENT_DEV_BUILD=${SUPERAGENT_DEV_BUILD} npm run build:worker \
  && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
-FROM node:24-bookworm-slim
+FROM node:25-bookworm-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends bash ca-certificates curl git jq python3 ripgrep tzdata \
  && rm -rf /var/lib/apt/lists/*
