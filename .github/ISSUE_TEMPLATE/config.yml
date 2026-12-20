@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "安全漏洞私下报告 / Report a security vulnerability"
+    url: https://github.com/r-earth-or/cross-device-superagent/security/advisories/new
+    about: "请勿在公开 Issue 中披露安全漏洞，使用 Private Vulnerability Reporting 私下提交。"
+  - name: "技术参考文档 / Technical Reference"
+    url: https://github.com/r-earth-or/cross-device-superagent/blob/main/docs/reference.md
+    about: "环境变量、插件机制、部署与运维细节请先查阅技术参考。"

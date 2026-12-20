@@ -1,0 +1,35 @@
+name: "新执行端插件建议 / Harness Plugin Request"
+description: "希望支持新的本地 AI 编程助手（Harness）"
+labels: ["enhancement"]
+body:
+  - type: input
+    id: harness
+    attributes:
+      label: "Harness 名称 / Name"
+      placeholder: "例如：OpenCode、Aider、Gemini CLI 等"
+    validations:
+      required: true
+
+  - type: textarea
+    id: interface
+    attributes:
+      label: "接入方式 / Interface"
+      description: "可选：该工具是否提供官方 SDK、CLI、JSON-RPC 或会话续接能力？如有文档链接请附上。"
+      placeholder: "例如：支持 stdio JSON-RPC / CLI --resume / 官方 TS SDK"
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: "你的使用场景 / Use Case"
+      placeholder: "需要新开任务、续接本地历史会话，还是仅只读浏览项目上下文？"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: "参与意愿 / Contribution"
+      options:
+        - "目前只提需求"
+        - "可以协助真机测试与反馈"
+        - "愿意按插件契约参与开发独立插件包"

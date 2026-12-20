@@ -1,0 +1,39 @@
+name: "功能建议 / Feature Request"
+description: "提出新想法、交互改进或使用场景"
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: "涉及范围 / Scope"
+      options:
+        - "主 Agent / Watcher 调度"
+        - "Web 工作台"
+        - "跨设备预览（文件 / 端口）"
+        - "夜间做梦与记忆"
+        - "终端 CLI"
+        - "部署与运维"
+        - "文档"
+        - "其他"
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "想解决什么场景或痛点？/ Problem"
+      placeholder: "描述你遇到的使用场景或不便之处..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "期望的交互或实现方式 / Proposal"
+      placeholder: "你希望它怎么工作？"
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: "补充信息 / Additional Context"
+      description: "可选：截图、参考项目、替代方案或其他想法。"
