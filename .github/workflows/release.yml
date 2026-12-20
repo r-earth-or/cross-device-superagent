@@ -17,18 +17,18 @@ jobs:
         shell: bash
     steps:
       - name: Checkout superagent-core
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: superagent-core
 
       - name: Checkout claude-code-worker-context
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: r-earth-or/claude-code-worker-context
           path: claude-code-worker-context
 
       - name: Checkout codex-worker-context
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: r-earth-or/codex-worker-context
           path: codex-worker-context
@@ -75,7 +75,7 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-qemu-action@v3
 
@@ -127,7 +127,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4
         with:
