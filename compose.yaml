@@ -1,0 +1,41 @@
+name: superagent
+
+services:
+  center:
+    image: ${SUPERAGENT_CENTER_IMAGE:-cross-device-superagent-center:local}
+    build:
+      context: .
+      args:
+        SUPERAGENT_DEV_BUILD: ${SUPERAGENT_DEV_BUILD:-0}
+    container_name: superagent-center
+    user: "${SUPERAGENT_CENTER_USER:-node}"
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: ${SUPERAGENT_TZ:-Asia/Shanghai}
+      SUPERAGENT_HOST: ${SUPERAGENT_HOST:-127.0.0.1}
+      SUPERAGENT_PORT: ${SUPERAGENT_PORT:-8787}
+      SUPERAGENT_CLI_TOKEN:
+      SUPERAGENT_WORKER_ID:
+      SUPERAGENT_WORKER_TOKEN:
+      SUPERAGENT_PI_PROVIDER:
+      SUPERAGENT_PI_MODEL:
+      SUPERAGENT_TLS_HOST:
+      SUPERAGENT_TLS_PORT:
+      SUPERAGENT_TLS_KEY:
+      SUPERAGENT_TLS_CERT:
+      SUPERAGENT_PROXY_CA_FILE:
+    volumes:
+      - "${SUPERAGENT_CENTER_DATA:-superagent-state}:/var/lib/superagent"
+      # User attachments live on the host next to this file (relative paths
+      # resolve against the compose file's directory), mounted where the main
+      # agent's workspace expects them: <workspace>/uploads/<id>/<name>.
+      - "${SUPERAGENT_UPLOADS_DIR:-./uploads}:/var/lib/superagent/workspace/uploads"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  superagent-state:

@@ -1,0 +1,1370 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>cross-device-superagent Demo</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background: #070B14;
+    color: #F8FAFC;
+    font-family: "Inter", "Noto Sans CJK SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .mono {
+    font-family: "Noto Sans Mono CJK SC", "JetBrains Mono", "DejaVu Sans Mono", ui-monospace, monospace;
+  }
+
+  .stage {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 680px 440px at 640px 300px, rgba(56, 189, 248, 0.14), rgba(79, 70, 229, 0.08) 45%, transparent 72%),
+      radial-gradient(ellipse 520px 340px at 1015px 185px, rgba(59, 130, 246, 0.10), transparent 70%),
+      radial-gradient(ellipse 460px 300px at 265px 440px, rgba(99, 102, 241, 0.07), transparent 70%),
+      #070B14;
+  }
+
+  .dot-grid {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(148, 163, 184, 0.16) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(ellipse 92% 88% at 50% 48%, rgba(0,0,0,0.95) 35%, rgba(0,0,0,0.18) 100%);
+    -webkit-mask-image: radial-gradient(ellipse 92% 88% at 50% 48%, rgba(0,0,0,0.95) 35%, rgba(0,0,0,0.18) 100%);
+    pointer-events: none;
+  }
+
+  #scene-world {
+    position: absolute;
+    inset: 0;
+    transform-origin: 640px 330px;
+  }
+
+  #wires-svg {
+    position: absolute;
+    inset: 0;
+    width: 1280px;
+    height: 720px;
+    pointer-events: none;
+  }
+
+  .wire-base {
+    fill: none;
+    stroke: rgba(148, 163, 184, 0.22);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+
+  .wire-soft {
+    fill: none;
+    stroke: rgba(56, 189, 248, 0.18);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 7;
+    stroke-linecap: round;
+  }
+
+  /* Glass device & hub cards */
+  .node-card {
+    position: absolute;
+    background: linear-gradient(155deg, rgba(17, 25, 42, 0.90), rgba(10, 16, 28, 0.94));
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    border-radius: 18px;
+    box-shadow:
+      0 18px 40px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    padding: 16px 18px;
+  }
+
+  /* Central Hub */
+  #hub-card {
+    left: 500px;
+    top: 196px;
+    width: 280px;
+    height: 198px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    border-radius: 24px;
+    border-color: rgba(56, 189, 248, 0.45);
+    background: linear-gradient(160deg, rgba(16, 30, 56, 0.95), rgba(10, 18, 36, 0.96));
+    box-shadow:
+      0 0 0 1px rgba(56, 189, 248, 0.14),
+      0 24px 60px rgba(0, 0, 0, 0.60),
+      0 0 64px rgba(56, 189, 248, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    z-index: 4;
+  }
+
+  .hub-ring {
+    position: absolute;
+    left: 640px;
+    top: 295px;
+    width: 340px;
+    height: 340px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 1px dashed rgba(56, 189, 248, 0.24);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .hub-ring-inner {
+    position: absolute;
+    left: 640px;
+    top: 295px;
+    width: 270px;
+    height: 270px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 1px solid rgba(99, 102, 241, 0.16);
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .hub-pulse {
+    position: absolute;
+    left: 640px;
+    top: 295px;
+    width: 220px;
+    height: 220px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 2px solid rgba(56, 189, 248, 0.85);
+    box-shadow: 0 0 30px rgba(56, 189, 248, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .hub-icon {
+    width: 58px;
+    height: 58px;
+    border-radius: 16px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #0EA5E9, #4F46E5);
+    box-shadow:
+      0 8px 24px rgba(14, 165, 233, 0.40),
+      inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  }
+
+  .hub-icon svg {
+    width: 32px;
+    height: 32px;
+    stroke: #FFFFFF;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .hub-title {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #F8FAFC;
+    white-space: nowrap;
+  }
+
+  .hub-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #7DD3FC;
+    background: rgba(14, 165, 233, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #38BDF8;
+    box-shadow: 0 0 10px #38BDF8;
+    flex: none;
+  }
+
+  /* Edge device cards */
+  .dev-card {
+    width: 300px;
+    z-index: 3;
+  }
+
+  .dev-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .dev-name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .dev-ico {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    background: rgba(148, 163, 184, 0.12);
+    border: 1px solid rgba(148, 163, 184, 0.18);
+    color: #CBD5E1;
+    flex: none;
+  }
+
+  .dev-ico svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .dev-title {
+    font-size: 16.5px;
+    font-weight: 700;
+    color: #F1F5F9;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .dev-sub {
+    font-size: 11.5px;
+    color: #94A3B8;
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+
+  .logo-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .logo-badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  }
+
+  .logo-badge img {
+    width: 20px;
+    height: 20px;
+    display: block;
+    object-fit: contain;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #CBD5E1;
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    white-space: nowrap;
+  }
+
+  .chip.cyan {
+    color: #7DD3FC;
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(56, 189, 248, 0.34);
+  }
+
+  .chip.emerald {
+    color: #6EE7B7;
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(52, 211, 153, 0.36);
+  }
+
+  /* Hero target device (Home Desktop · Codex) */
+  #dev-desktop {
+    left: 912px;
+    top: 86px;
+    width: 318px;
+    padding: 16px 18px;
+    border-color: rgba(148, 163, 184, 0.24);
+  }
+
+  .target-badge {
+    position: absolute;
+    right: 16px;
+    top: -12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: #082F49;
+    background: #38BDF8;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.65);
+    opacity: 0;
+    white-space: nowrap;
+  }
+
+  .work-panel {
+    margin-top: 0;
+    max-height: 0;
+    overflow: hidden;
+    opacity: 0;
+  }
+
+  .work-inner {
+    padding-top: 12px;
+    border-top: 1px solid rgba(148, 163, 184, 0.16);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .step-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #CBD5E1;
+    padding: 6px 9px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    opacity: 0;
+    white-space: nowrap;
+  }
+
+  .step-ico {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    font-weight: 800;
+    flex: none;
+  }
+
+  .step-ico.ok {
+    background: rgba(16, 185, 129, 0.22);
+    color: #34D399;
+    border: 1px solid rgba(52, 211, 153, 0.45);
+  }
+
+  .step-ico.run {
+    background: rgba(56, 189, 248, 0.20);
+    color: #38BDF8;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+  }
+
+  .progress-track {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.9);
+    overflow: hidden;
+    margin-top: 2px;
+  }
+
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38BDF8, #6366F1, #10B981);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.55);
+  }
+
+  /* Impact ring on target Codex badge */
+  .impact-ring {
+    position: absolute;
+    left: 1188px;
+    top: 121px;
+    width: 34px;
+    height: 34px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 2.5px solid #38BDF8;
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.85);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 6;
+  }
+
+  /* Other 3 edge devices */
+  #dev-macbook { left: 58px; top: 122px; }
+  #dev-gpu { left: 58px; top: 374px; }
+  #dev-tester { left: 912px; top: 416px; width: 318px; }
+
+  /* Subtle top caption */
+  .top-pill {
+    position: absolute;
+    left: 640px;
+    top: 38px;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #CBD5E1;
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    letter-spacing: 0.01em;
+    z-index: 5;
+    white-space: nowrap;
+  }
+
+  /* Composer input box (center-bottom) */
+  #composer {
+    position: absolute;
+    left: 640px;
+    top: 560px;
+    transform: translateX(-50%);
+    width: 632px;
+    padding: 12px 14px 12px 20px;
+    border-radius: 20px;
+    background: linear-gradient(160deg, rgba(17, 26, 46, 0.94), rgba(11, 18, 33, 0.96));
+    border: 1.5px solid rgba(148, 163, 184, 0.28);
+    box-shadow:
+      0 20px 50px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    z-index: 6;
+  }
+
+  .composer-text-wrap {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .composer-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748B;
+    letter-spacing: 0.02em;
+  }
+
+  .composer-line {
+    font-size: 18px;
+    font-weight: 500;
+    color: #F8FAFC;
+    min-height: 26px;
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  .composer-placeholder {
+    color: #64748B;
+  }
+
+  .caret {
+    display: inline-block;
+    width: 2.5px;
+    height: 20px;
+    margin-left: 2px;
+    border-radius: 2px;
+    background: #38BDF8;
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.8);
+    flex: none;
+  }
+
+  .send-btn {
+    position: relative;
+    width: 46px;
+    height: 46px;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #1E293B, #334155);
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    color: #94A3B8;
+    flex: none;
+  }
+
+  .send-btn svg {
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .send-ripple {
+    position: absolute;
+    inset: -2px;
+    border-radius: 16px;
+    border: 2px solid #38BDF8;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Flying orb from composer -> hub */
+  #launch-orb {
+    position: absolute;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(circle, #FFFFFF 0%, #7DD3FC 38%, rgba(56, 189, 248, 0) 72%);
+    box-shadow: 0 0 28px 10px rgba(56, 189, 248, 0.65);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 8;
+  }
+
+  /* Result toast under hub */
+  #result-toast {
+    position: absolute;
+    left: 640px;
+    top: 448px;
+    transform: translate(-50%, 0);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: linear-gradient(160deg, rgba(6, 44, 34, 0.94), rgba(6, 30, 24, 0.96));
+    border: 1px solid rgba(52, 211, 153, 0.50);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.45),
+      0 0 32px rgba(16, 185, 129, 0.24);
+    font-size: 14px;
+    font-weight: 600;
+    color: #ECFDF5;
+    white-space: nowrap;
+    opacity: 0;
+    z-index: 7;
+  }
+
+  .toast-check {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: #10B981;
+    color: #052E16;
+    display: grid;
+    place-items: center;
+    font-size: 13px;
+    font-weight: 900;
+    flex: none;
+  }
+
+  /* Final tagline overlay */
+  #finale {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 22px;
+    background: radial-gradient(ellipse 72% 65% at 50% 48%, rgba(7, 11, 20, 0.86), rgba(7, 11, 20, 0.94));
+    opacity: 0;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  .finale-glow {
+    position: absolute;
+    width: 760px;
+    height: 360px;
+    left: 50%;
+    top: 48%;
+    transform: translate(-50%, -50%);
+    background: radial-gradient(ellipse, rgba(56, 189, 248, 0.22), rgba(79, 70, 229, 0.14) 45%, transparent 72%);
+    pointer-events: none;
+  }
+
+  .finale-kicker {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #7DD3FC;
+    background: rgba(14, 165, 233, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.34);
+  }
+
+  .finale-title {
+    position: relative;
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    line-height: 1.24;
+    text-align: center;
+    background: linear-gradient(100deg, #FFFFFF 12%, #E0F2FE 55%, #93C5FD 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    text-shadow: 0 10px 40px rgba(14, 165, 233, 0.16);
+  }
+
+  .finale-sub {
+    position: relative;
+    font-size: 20px;
+    font-weight: 500;
+    color: #94A3B8;
+    letter-spacing: 0.01em;
+    text-align: center;
+  }
+
+  .finale-brands {
+    position: relative;
+    margin-top: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 20px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.80);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+  }
+
+  .finale-brand-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #E2E8F0;
+  }
+
+  .finale-sep {
+    width: 1px;
+    height: 18px;
+    background: rgba(148, 163, 184, 0.28);
+  }
+
+  .mini-hub {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(135deg, #0EA5E9, #4F46E5);
+  }
+
+  .mini-hub svg {
+    width: 15px;
+    height: 15px;
+    stroke: #FFFFFF;
+    fill: none;
+    stroke-width: 2.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .mini-logo {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: #FFFFFF;
+  }
+
+  .mini-logo img {
+    width: 16px;
+    height: 16px;
+    display: block;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="dot-grid"></div>
+
+  <div id="scene-world">
+    <div class="top-pill">
+      <span class="status-dot"></span>
+      <span>自托管 · 跨设备调度你的原生 AI 编程助手</span>
+    </div>
+
+    <div class="hub-ring" id="hub-ring-outer"></div>
+    <div class="hub-ring-inner"></div>
+    <div class="hub-pulse" id="hub-pulse-1"></div>
+    <div class="hub-pulse" id="hub-pulse-2"></div>
+
+    <!-- Symmetric SVG fibers radiating from the center hub -->
+    <svg id="wires-svg" viewBox="0 0 1280 720">
+      <defs>
+        <filter id="glow-cyan" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="5" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+        <filter id="glow-emerald" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="5" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+        <radialGradient id="head-cyan">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="30%" stop-color="#BAE6FD"/>
+          <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.85"/>
+          <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="head-emerald">
+          <stop offset="0%" stop-color="#FFFFFF"/>
+          <stop offset="35%" stop-color="#A7F3D0"/>
+          <stop offset="65%" stop-color="#10B981" stop-opacity="0.85"/>
+          <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="beam-cyan-grad" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#6366F1"/>
+          <stop offset="48%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#FFFFFF"/>
+        </linearGradient>
+        <linearGradient id="beam-emerald-grad" x1="100%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#34D399"/>
+          <stop offset="60%" stop-color="#10B981"/>
+          <stop offset="100%" stop-color="#FFFFFF"/>
+        </linearGradient>
+      </defs>
+
+      <!-- Base fibers -->
+      <path class="wire-base" id="wire-macbook" d="M500,268 C432,268 424,186 358,186"/>
+      <path class="wire-base" id="wire-gpu" d="M500,322 C432,322 424,438 358,438"/>
+      <path class="wire-base" id="wire-desktop" d="M780,268 C846,268 846,158 912,158"/>
+      <path class="wire-base" id="wire-tester" d="M780,322 C846,322 846,480 912,480"/>
+
+      <!-- Dashed live fibers -->
+      <path class="wire-soft" d="M500,268 C432,268 424,186 358,186"/>
+      <path class="wire-soft" d="M500,322 C432,322 424,438 358,438"/>
+      <path class="wire-soft" id="wire-desktop-soft" d="M780,268 C846,268 846,158 912,158"/>
+      <path class="wire-soft" d="M780,322 C846,322 846,480 912,480"/>
+
+      <!-- Vertical line from composer to hub -->
+      <path id="wire-composer" d="M640,558 L640,396" fill="none" stroke="rgba(56, 189, 248, 0.35)" stroke-width="2" stroke-dasharray="4 6"/>
+
+      <!-- Outgoing dispatch light beam (Hub -> Home Desktop Codex) -->
+      <path id="beam-out-glow" d="M780,268 C846,268 846,158 912,158" fill="none" stroke="url(#beam-cyan-grad)" stroke-width="9" stroke-linecap="round" filter="url(#glow-cyan)" opacity="0"/>
+      <path id="beam-out-core" d="M780,268 C846,268 846,158 912,158" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0"/>
+
+      <!-- Return light beam (Home Desktop Codex -> Hub) -->
+      <path id="beam-back-glow" d="M912,158 C846,158 846,268 780,268" fill="none" stroke="url(#beam-emerald-grad)" stroke-width="8" stroke-linecap="round" filter="url(#glow-emerald)" opacity="0"/>
+      <path id="beam-back-core" d="M912,158 C846,158 846,268 780,268" fill="none" stroke="#ECFDF5" stroke-width="2.6" stroke-linecap="round" opacity="0"/>
+
+      <!-- Moving light heads -->
+      <g id="head-out" opacity="0">
+        <circle cx="0" cy="0" r="24" fill="url(#head-cyan)"/>
+        <circle cx="0" cy="0" r="6" fill="#FFFFFF" filter="url(#glow-cyan)"/>
+      </g>
+      <g id="head-back" opacity="0">
+        <circle cx="0" cy="0" r="20" fill="url(#head-emerald)"/>
+        <circle cx="0" cy="0" r="5" fill="#FFFFFF" filter="url(#glow-emerald)"/>
+      </g>
+
+      <!-- Anchor dots on hub & device edges -->
+      <circle cx="500" cy="268" r="4" fill="#38BDF8" opacity="0.7"/>
+      <circle cx="500" cy="322" r="4" fill="#38BDF8" opacity="0.7"/>
+      <circle cx="780" cy="268" r="4.5" fill="#38BDF8" id="anchor-hub-right"/>
+      <circle cx="780" cy="322" r="4" fill="#38BDF8" opacity="0.7"/>
+      <circle cx="358" cy="186" r="4" fill="#64748B"/>
+      <circle cx="358" cy="438" r="4" fill="#64748B"/>
+      <circle cx="912" cy="158" r="4.5" fill="#64748B" id="anchor-desktop-left"/>
+      <circle cx="912" cy="480" r="4" fill="#64748B"/>
+    </svg>
+
+    <!-- Center Hub -->
+    <div class="node-card" id="hub-card">
+      <div class="hub-icon">
+        <svg viewBox="0 0 24 24">
+          <rect x="3" y="3" width="6" height="6" rx="1.5"/>
+          <rect x="15" y="3" width="6" height="6" rx="1.5"/>
+          <rect x="9" y="15" width="6" height="6" rx="1.5"/>
+          <path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9M12 13v2"/>
+        </svg>
+      </div>
+      <div class="hub-title">cross-device-superagent</div>
+      <div class="hub-status" id="hub-status">
+        <span class="status-dot" id="hub-status-dot"></span>
+        <span id="hub-status-text">4 台边缘设备在线</span>
+      </div>
+    </div>
+
+    <!-- Left Wing: 2 Edge Devices -->
+    <div class="node-card dev-card" id="dev-macbook">
+      <div class="dev-header">
+        <div class="dev-name-wrap">
+          <div class="dev-ico">
+            <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>
+          </div>
+          <div>
+            <div class="dev-title">办公室 MacBook</div>
+            <div class="dev-sub">macOS · 在线待命</div>
+          </div>
+        </div>
+        <div class="logo-group">
+          <div class="logo-badge"><img src="logos/claudecode.svg" alt="Claude Code"></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip mono">CLAUDE.md</span>
+        <span class="chip mono">auth-service</span>
+      </div>
+    </div>
+
+    <div class="node-card dev-card" id="dev-gpu">
+      <div class="dev-header">
+        <div class="dev-name-wrap">
+          <div class="dev-ico">
+            <svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg>
+          </div>
+          <div>
+            <div class="dev-title">机房 GPU 工作站</div>
+            <div class="dev-sub">Linux · 在线待命</div>
+          </div>
+        </div>
+        <div class="logo-group">
+          <div class="logo-badge"><img src="logos/claudecode.svg" alt="Claude Code"></div>
+          <div class="logo-badge"><img src="logos/codex.svg" alt="Codex"></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip mono">train.py</span>
+        <span class="chip">MCP</span>
+      </div>
+    </div>
+
+    <!-- Right Wing: Hero Target Device (Home Desktop · Codex) -->
+    <div class="impact-ring" id="impact-ring-1"></div>
+    <div class="impact-ring" id="impact-ring-2"></div>
+    <div class="node-card dev-card" id="dev-desktop">
+      <div class="target-badge" id="desktop-badge">Codex 执行中</div>
+      <div class="dev-header">
+        <div class="dev-name-wrap">
+          <div class="dev-ico" id="desktop-ico">
+            <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/></svg>
+          </div>
+          <div>
+            <div class="dev-title">家里台式机</div>
+            <div class="dev-sub" id="desktop-sub">Windows · Codex 就绪</div>
+          </div>
+        </div>
+        <div class="logo-group">
+          <div class="logo-badge" id="codex-badge"><img src="logos/codex.svg" alt="Codex"></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip mono">AGENTS.md</span>
+        <span class="chip mono">billing-api</span>
+      </div>
+
+      <div class="work-panel" id="work-panel">
+        <div class="work-inner">
+          <div class="step-row" id="step-1">
+            <span class="step-ico ok">✓</span>
+            <span>复用本地 AGENTS.md 与原项目上下文</span>
+          </div>
+          <div class="step-row" id="step-2">
+            <span class="step-ico run" id="step-2-ico">⚡</span>
+            <span class="mono" style="font-size:11.5px">修改 src/payment/timeout.ts</span>
+          </div>
+          <div class="step-row" id="step-3">
+            <span class="step-ico run" id="step-3-ico">⚡</span>
+            <span class="mono" style="font-size:11.5px">npm test · 42/42 passed</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="node-card dev-card" id="dev-tester">
+      <div class="dev-header">
+        <div class="dev-name-wrap">
+          <div class="dev-ico">
+            <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>
+          </div>
+          <div>
+            <div class="dev-title">内网测试机</div>
+            <div class="dev-sub">Linux · 在线待命</div>
+          </div>
+        </div>
+        <div class="logo-group">
+          <div class="logo-badge"><img src="logos/claudecode.svg" alt="Claude Code"></div>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip mono">e2e-tests</span>
+        <span class="chip">Skills</span>
+      </div>
+    </div>
+
+    <!-- Flying orb from composer -> center hub -->
+    <div id="launch-orb"></div>
+
+    <!-- Result toast -->
+    <div id="result-toast">
+      <span class="toast-check">✓</span>
+      <span>家里台式机 · Codex 已完成修复，42 项单测全部通过</span>
+    </div>
+
+    <!-- Center-bottom Composer -->
+    <div id="composer">
+      <div class="composer-text-wrap">
+        <div class="composer-label">cross-device-superagent 对话入口</div>
+        <div class="composer-line">
+          <span id="typed-text" class="composer-placeholder">给任意设备上的 AI 派一个任务…</span>
+          <span class="caret" id="caret"></span>
+        </div>
+      </div>
+      <div class="send-btn" id="send-btn">
+        <div class="send-ripple" id="send-ripple"></div>
+        <svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Finale Overlay -->
+  <div id="finale">
+    <div class="finale-glow"></div>
+    <div class="finale-kicker">cross-device-superagent</div>
+    <div class="finale-title">一句话，直接驱动你每台设备上的 AI 现场干活</div>
+    <div class="finale-sub">零迁移复用本地上下文 · 自托管 · 跨设备调度 Claude Code 与 Codex</div>
+    <div class="finale-brands">
+      <span class="finale-brand-item">
+        <span class="mini-hub">
+          <svg viewBox="0 0 24 24">
+            <rect x="3" y="3" width="6" height="6" rx="1.5"/>
+            <rect x="15" y="3" width="6" height="6" rx="1.5"/>
+            <rect x="9" y="15" width="6" height="6" rx="1.5"/>
+            <path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9M12 13v2"/>
+          </svg>
+        </span>
+        cross-device-superagent
+      </span>
+      <span class="finale-sep"></span>
+      <span class="finale-brand-item">
+        <span class="mini-logo"><img src="logos/claudecode.svg" alt="Claude Code"></span>
+        Claude Code
+      </span>
+      <span class="finale-sep"></span>
+      <span class="finale-brand-item">
+        <span class="mini-logo"><img src="logos/codex.svg" alt="Codex"></span>
+        Codex
+      </span>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const MESSAGE = "让家里台式机上的 Codex 修复支付超时，并跑完单测";
+  const chars = Array.from(MESSAGE);
+
+  const $ = (id) => document.getElementById(id);
+  const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const inv = (t, a, b) => clamp((t - a) / (b - a));
+  const easeOutCubic = (x) => 1 - Math.pow(1 - clamp(x), 3);
+  const easeInOutCubic = (x) => {
+    const t = clamp(x);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  };
+  const easeOutBack = (x) => {
+    const t = clamp(x);
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  const sceneWorld = $("scene-world");
+  const hubCard = $("hub-card");
+  const hubRingOuter = $("hub-ring-outer");
+  const hubPulse1 = $("hub-pulse-1");
+  const hubPulse2 = $("hub-pulse-2");
+  const hubStatus = $("hub-status");
+  const hubStatusDot = $("hub-status-dot");
+  const hubStatusText = $("hub-status-text");
+  const anchorHubRight = $("anchor-hub-right");
+  const anchorDesktopLeft = $("anchor-desktop-left");
+  const wireDesktopSoft = $("wire-desktop-soft");
+
+  const devMacbook = $("dev-macbook");
+  const devGpu = $("dev-gpu");
+  const devDesktop = $("dev-desktop");
+  const devTester = $("dev-tester");
+  const desktopBadge = $("desktop-badge");
+  const desktopIco = $("desktop-ico");
+  const desktopSub = $("desktop-sub");
+  const codexBadge = $("codex-badge");
+  const workPanel = $("work-panel");
+  const step1 = $("step-1");
+  const step2 = $("step-2");
+  const step3 = $("step-3");
+  const step2Ico = $("step-2-ico");
+  const step3Ico = $("step-3-ico");
+  const progressFill = $("progress-fill");
+  const impactRing1 = $("impact-ring-1");
+  const impactRing2 = $("impact-ring-2");
+
+  const composer = $("composer");
+  const typedText = $("typed-text");
+  const caret = $("caret");
+  const sendBtn = $("send-btn");
+  const sendRipple = $("send-ripple");
+  const launchOrb = $("launch-orb");
+  const resultToast = $("result-toast");
+
+  const beamOutGlow = $("beam-out-glow");
+  const beamOutCore = $("beam-out-core");
+  const beamBackGlow = $("beam-back-glow");
+  const beamBackCore = $("beam-back-core");
+  const headOut = $("head-out");
+  const headBack = $("head-back");
+
+  const finale = $("finale");
+
+  const lenOut = beamOutGlow.getTotalLength();
+  const lenBack = beamBackGlow.getTotalLength();
+
+  function setBeam(glowEl, coreEl, headEl, pathLen, progress, tailFrac, opacity) {
+    if (opacity <= 0.005 || progress <= 0 || progress >= 1 + tailFrac) {
+      glowEl.setAttribute("opacity", "0");
+      coreEl.setAttribute("opacity", "0");
+      headEl.setAttribute("opacity", "0");
+      return;
+    }
+    const segLen = pathLen * tailFrac;
+    const headDist = clamp(progress, 0, 1) * pathLen;
+    const startDist = Math.max(0, headDist - segLen);
+    const visLen = Math.max(1, headDist - startDist);
+
+    glowEl.setAttribute("stroke-dasharray", `${visLen} ${pathLen + 40}`);
+    glowEl.setAttribute("stroke-dashoffset", String(-startDist));
+    glowEl.setAttribute("opacity", opacity.toFixed(3));
+
+    coreEl.setAttribute("stroke-dasharray", `${visLen * 0.92} ${pathLen + 40}`);
+    coreEl.setAttribute("stroke-dashoffset", String(-(headDist - visLen * 0.92)));
+    coreEl.setAttribute("opacity", opacity.toFixed(3));
+
+    if (progress <= 1) {
+      const pt = glowEl.getPointAtLength(headDist);
+      headEl.setAttribute("transform", `translate(${pt.x.toFixed(2)} ${pt.y.toFixed(2)})`);
+      headEl.setAttribute("opacity", opacity.toFixed(3));
+    } else {
+      headEl.setAttribute("opacity", "0");
+    }
+  }
+
+  function setPulse(el, p, color) {
+    if (p <= 0 || p >= 1) {
+      el.style.opacity = "0";
+      return;
+    }
+    const e = easeOutCubic(p);
+    el.style.opacity = String((1 - e) * 0.85);
+    el.style.transform = `translate(-50%, -50%) scale(${lerp(0.85, 1.85, e)})`;
+    el.style.borderColor = color;
+  }
+
+  function setStep(el, p) {
+    const e = easeOutCubic(p);
+    el.style.opacity = String(e);
+    el.style.transform = `translateX(${lerp(12, 0, e)}px)`;
+  }
+
+  window.renderAt = function renderAt(t) {
+    // Subtle continuous ring rotation
+    hubRingOuter.style.transform = `translate(-50%, -50%) rotate(${t * 6}deg)`;
+
+    // Scene intro fade (0.0 -> 0.45)
+    const intro = easeOutCubic(inv(t, 0.0, 0.45));
+    sceneWorld.style.opacity = String(lerp(0.05, 1, intro));
+
+    // ---- ACT 1: Typing & Launch (0.0 -> 2.8s) ----
+    const typeP = inv(t, 0.45, 2.15);
+    const charCount = Math.floor(typeP * chars.length + 0.0001);
+    if (t < 0.45) {
+      typedText.textContent = "给任意设备上的 AI 派一个任务…";
+      typedText.className = "composer-placeholder";
+    } else if (t < 2.40) {
+      typedText.textContent = chars.slice(0, charCount).join("");
+      typedText.className = "";
+    } else {
+      typedText.textContent = "已派发至 家里台式机 · Codex";
+      typedText.className = "composer-placeholder";
+    }
+
+    // Focus glow on composer
+    const composerFocus = t < 2.45
+      ? easeOutCubic(inv(t, 0.3, 0.65))
+      : 1 - easeOutCubic(inv(t, 2.6, 3.3)) * 0.65;
+    composer.style.borderColor = `rgba(56, 189, 248, ${lerp(0.24, 0.72, composerFocus).toFixed(3)})`;
+    composer.style.boxShadow = `0 20px 50px rgba(0,0,0,0.55), 0 0 ${Math.round(lerp(0, 34, composerFocus))}px rgba(56,189,248,${lerp(0, 0.22, composerFocus).toFixed(3)}), inset 0 1px 0 rgba(255,255,255,0.10)`;
+    composer.style.opacity = String(lerp(0.2, 1, intro) * (1 - easeInOutCubic(inv(t, 7.6, 8.2)) * 0.55));
+
+    // Caret blink
+    const caretOn = t >= 0.35 && t < 2.38 && (t < 2.15 ? (Math.floor(t * 6) % 2 === 0 || charCount < chars.length) : Math.floor(t * 4) % 2 === 0);
+    caret.style.opacity = caretOn ? "1" : "0";
+
+    // Send button activation & click ripple
+    const btnReady = easeOutCubic(inv(t, 2.05, 2.28));
+    const btnClick = t >= 2.28 && t <= 2.48 ? Math.sin(inv(t, 2.28, 2.48) * Math.PI) : 0;
+    const btnCool = easeOutCubic(inv(t, 2.55, 2.95));
+    const btnActive = btnReady * (1 - btnCool * 0.55);
+    sendBtn.style.background = btnActive > 0.1
+      ? `linear-gradient(135deg, rgba(14,165,233,${lerp(0.25, 1, btnActive)}), rgba(79,70,229,${lerp(0.25, 1, btnActive)}))`
+      : "linear-gradient(135deg, #1E293B, #334155)";
+    sendBtn.style.color = btnActive > 0.35 ? "#FFFFFF" : "#94A3B8";
+    sendBtn.style.borderColor = `rgba(125, 211, 252, ${lerp(0.25, 0.85, btnActive).toFixed(3)})`;
+    sendBtn.style.transform = `scale(${(1 - btnClick * 0.12).toFixed(3)})`;
+    sendBtn.style.boxShadow = btnActive > 0.2 ? `0 0 ${Math.round(btnActive * 24)}px rgba(56,189,248,${(btnActive * 0.55).toFixed(3)})` : "none";
+
+    const rippleP = inv(t, 2.30, 2.75);
+    sendRipple.style.opacity = rippleP > 0 && rippleP < 1 ? String((1 - easeOutCubic(rippleP)) * 0.9) : "0";
+    sendRipple.style.transform = `scale(${lerp(1, 1.55, easeOutCubic(rippleP)).toFixed(3)})`;
+
+    // Orb flying from composer into hub (2.40 -> 2.86)
+    const orbP = inv(t, 2.40, 2.86);
+    if (orbP > 0 && orbP < 1) {
+      const e = easeInOutCubic(orbP);
+      const x = lerp(920, 640, e);
+      const y = lerp(586, 326, e);
+      launchOrb.style.left = `${x}px`;
+      launchOrb.style.top = `${y}px`;
+      launchOrb.style.opacity = String(Math.sin(orbP * Math.PI) * 1.15 > 1 ? 1 : Math.sin(orbP * Math.PI) * 1.15);
+      launchOrb.style.transform = `translate(-50%, -50%) scale(${lerp(1.3, 0.85, e)})`;
+    } else {
+      launchOrb.style.opacity = "0";
+    }
+
+    // ---- ACT 2: Hub Pulse & Light Beam to Edge Codex (2.8 -> 4.8s) ----
+    setPulse(hubPulse1, inv(t, 2.80, 3.45), "rgba(56, 189, 248, 0.9)");
+    setPulse(hubPulse2, inv(t, 2.95, 3.60), "rgba(99, 102, 241, 0.75)");
+
+    // Hub status text transitions
+    if (t < 2.80) {
+      hubStatusText.textContent = "4 台边缘设备在线";
+      hubStatusDot.style.background = "#38BDF8";
+      hubStatusDot.style.boxShadow = "0 0 10px #38BDF8";
+      hubStatus.style.color = "#7DD3FC";
+      hubStatus.style.borderColor = "rgba(56, 189, 248, 0.32)";
+      hubStatus.style.background = "rgba(14, 165, 233, 0.14)";
+    } else if (t < 3.40) {
+      hubStatusText.textContent = "匹配设备与本地项目…";
+      hubStatusDot.style.background = "#818CF8";
+      hubStatusDot.style.boxShadow = "0 0 12px #818CF8";
+      hubStatus.style.color = "#C7D2FE";
+      hubStatus.style.borderColor = "rgba(129, 140, 248, 0.45)";
+      hubStatus.style.background = "rgba(99, 102, 241, 0.20)";
+    } else if (t < 7.65) {
+      hubStatusText.textContent = "已派发 → 家里台式机 · Codex";
+      hubStatusDot.style.background = "#38BDF8";
+      hubStatusDot.style.boxShadow = "0 0 12px #38BDF8";
+      hubStatus.style.color = "#E0F2FE";
+      hubStatus.style.borderColor = "rgba(56, 189, 248, 0.55)";
+      hubStatus.style.background = "rgba(14, 165, 233, 0.22)";
+    } else {
+      hubStatusText.textContent = "任务完成 · 已同步回中心";
+      hubStatusDot.style.background = "#34D399";
+      hubStatusDot.style.boxShadow = "0 0 12px #34D399";
+      hubStatus.style.color = "#A7F3D0";
+      hubStatus.style.borderColor = "rgba(52, 211, 153, 0.55)";
+      hubStatus.style.background = "rgba(16, 185, 129, 0.20)";
+    }
+
+    // Outgoing light beam (3.25 -> 4.35, tail fades out by 4.65)
+    const beamOutP = inv(t, 3.25, 4.35);
+    const beamOutFade = t < 4.35 ? 1 : 1 - easeOutCubic(inv(t, 4.35, 4.78));
+    setBeam(beamOutGlow, beamOutCore, headOut, lenOut, beamOutP * 1.18, 0.34, t >= 3.25 && t <= 4.78 ? beamOutFade : 0);
+
+    // Highlight desktop fiber during active work
+    const deskActive = easeOutCubic(inv(t, 4.25, 4.55));
+    const deskDone = easeOutCubic(inv(t, 7.38, 7.65));
+    wireDesktopSoft.setAttribute(
+      "stroke",
+      deskDone > 0.5
+        ? `rgba(52, 211, 153, 0.72)`
+        : deskActive > 0.1
+          ? `rgba(56, 189, 248, ${lerp(0.18, 0.75, deskActive).toFixed(3)})`
+          : "rgba(56, 189, 248, 0.18)"
+    );
+    anchorDesktopLeft.setAttribute("fill", deskDone > 0.5 ? "#34D399" : deskActive > 0.1 ? "#38BDF8" : "#64748B");
+    anchorHubRight.setAttribute("fill", deskDone > 0.5 ? "#34D399" : "#38BDF8");
+
+    // Impact rings on Codex icon (4.30 -> 5.05)
+    const r1 = inv(t, 4.28, 4.92);
+    const r2 = inv(t, 4.44, 5.10);
+    impactRing1.style.opacity = r1 > 0 && r1 < 1 ? String((1 - easeOutCubic(r1)) * 0.95) : "0";
+    impactRing1.style.transform = `translate(-50%, -50%) scale(${lerp(0.7, 3.3, easeOutCubic(r1)).toFixed(3)})`;
+    impactRing2.style.opacity = r2 > 0 && r2 < 1 ? String((1 - easeOutCubic(r2)) * 0.75) : "0";
+    impactRing2.style.transform = `translate(-50%, -50%) scale(${lerp(0.7, 4.0, easeOutCubic(r2)).toFixed(3)})`;
+
+    // Dim non-target devices slightly when hero device lights up
+    const dimAmt = easeInOutCubic(inv(t, 4.15, 4.65)) * (1 - easeInOutCubic(inv(t, 8.2, 8.8)) * 0.35);
+    const otherOpacity = lerp(1, 0.42, dimAmt);
+    devMacbook.style.opacity = String(otherOpacity);
+    devGpu.style.opacity = String(otherOpacity);
+    devTester.style.opacity = String(otherOpacity);
+
+    // Hero device activation glow & pulse scale
+    const hitBounce = t >= 4.28 && t <= 4.72 ? Math.sin(inv(t, 4.28, 4.72) * Math.PI) : 0;
+    devDesktop.style.transform = `scale(${(1 + hitBounce * 0.032).toFixed(4)})`;
+    devDesktop.style.borderColor = deskDone > 0.5
+      ? "rgba(52, 211, 153, 0.68)"
+      : deskActive > 0.05
+        ? `rgba(56, 189, 248, ${lerp(0.24, 0.78, deskActive).toFixed(3)})`
+        : "rgba(148, 163, 184, 0.24)";
+    devDesktop.style.boxShadow = deskDone > 0.5
+      ? "0 20px 50px rgba(0,0,0,0.58), 0 0 42px rgba(16,185,129,0.28), inset 0 1px 0 rgba(255,255,255,0.12)"
+      : `0 20px 50px rgba(0,0,0,0.55), 0 0 ${Math.round(lerp(0, 48, deskActive))}px rgba(56,189,248,${lerp(0, 0.32, deskActive).toFixed(3)}), inset 0 1px 0 rgba(255,255,255,0.10)`;
+
+    desktopIco.style.color = deskDone > 0.5 ? "#34D399" : deskActive > 0.2 ? "#38BDF8" : "#CBD5E1";
+    desktopIco.style.background = deskDone > 0.5
+      ? "rgba(16,185,129,0.18)"
+      : deskActive > 0.2
+        ? "rgba(14,165,233,0.18)"
+        : "rgba(148,163,184,0.12)";
+    codexBadge.style.boxShadow = deskActive > 0.2
+      ? `0 0 ${Math.round(lerp(12, 26, deskActive))}px ${deskDone > 0.5 ? "rgba(52,211,153,0.65)" : "rgba(56,189,248,0.75)"}`
+      : "0 4px 12px rgba(0,0,0,0.28)";
+
+    desktopBadge.style.opacity = String(deskActive);
+    if (deskDone > 0.5) {
+      desktopBadge.textContent = "✓ 已完成";
+      desktopBadge.style.background = "#34D399";
+      desktopBadge.style.color = "#052E16";
+      desktopBadge.style.boxShadow = "0 0 20px rgba(52,211,153,0.7)";
+      desktopSub.textContent = "Windows · Codex 已完成";
+      desktopSub.style.color = "#6EE7B7";
+    } else if (deskActive > 0.1) {
+      desktopBadge.textContent = "⚡ Codex 执行中";
+      desktopBadge.style.background = "#38BDF8";
+      desktopBadge.style.color = "#082F49";
+      desktopBadge.style.boxShadow = "0 0 20px rgba(56,189,248,0.7)";
+      desktopSub.textContent = "Windows · 原目录执行中";
+      desktopSub.style.color = "#7DD3FC";
+    } else {
+      desktopSub.textContent = "Windows · Codex 就绪";
+      desktopSub.style.color = "#94A3B8";
+    }
+
+    // ---- ACT 3: Codex Working on Edge Device + Return Beam (4.8 -> 8.8s) ----
+    const panelP = easeOutCubic(inv(t, 4.72, 5.15));
+    workPanel.style.maxHeight = `${Math.round(panelP * 165)}px`;
+    workPanel.style.marginTop = `${Math.round(panelP * 12)}px`;
+    workPanel.style.opacity = String(panelP);
+
+    setStep(step1, inv(t, 4.92, 5.25));
+    setStep(step2, inv(t, 5.58, 5.92));
+    setStep(step3, inv(t, 6.48, 6.82));
+
+    if (t >= 6.48) {
+      step2Ico.textContent = "✓";
+      step2Ico.className = "step-ico ok";
+    } else {
+      step2Ico.textContent = "⚡";
+      step2Ico.className = "step-ico run";
+    }
+
+    if (t >= 7.36) {
+      step3Ico.textContent = "✓";
+      step3Ico.className = "step-ico ok";
+    } else {
+      step3Ico.textContent = "⚡";
+      step3Ico.className = "step-ico run";
+    }
+
+    const prog = easeInOutCubic(inv(t, 4.90, 7.42));
+    progressFill.style.width = `${(prog * 100).toFixed(1)}%`;
+
+    // Return emerald beam (7.62 -> 8.48, fade by 8.75)
+    const beamBackP = inv(t, 7.62, 8.42);
+    const beamBackFade = t < 8.42 ? 1 : 1 - easeOutCubic(inv(t, 8.42, 8.78));
+    setBeam(beamBackGlow, beamBackCore, headBack, lenBack, beamBackP * 1.18, 0.34, t >= 7.62 && t <= 8.78 ? beamBackFade : 0);
+
+    // Result toast below center hub
+    const toastIn = easeOutBack(inv(t, 8.10, 8.55));
+    const toastOp = easeOutCubic(inv(t, 8.10, 8.40));
+    resultToast.style.opacity = String(toastOp);
+    resultToast.style.transform = `translate(-50%, ${lerp(18, 0, toastIn).toFixed(1)}px) scale(${lerp(0.94, 1, clamp(toastIn)).toFixed(3)})`;
+
+    // ---- ACT 4: One-line Core Value Finale (8.8 -> 12.0s) ----
+    const fin = easeInOutCubic(inv(t, 8.80, 9.48));
+    if (fin > 0) {
+      sceneWorld.style.filter = `blur(${(fin * 9).toFixed(2)}px)`;
+      sceneWorld.style.transform = `scale(${lerp(1, 0.94, fin).toFixed(4)})`;
+      finale.style.opacity = String(fin);
+
+      const titleIn = easeOutCubic(inv(t, 9.05, 9.65));
+      const subIn = easeOutCubic(inv(t, 9.35, 9.95));
+      const brandIn = easeOutCubic(inv(t, 9.60, 10.18));
+
+      finale.querySelector(".finale-kicker").style.opacity = String(titleIn);
+      finale.querySelector(".finale-kicker").style.transform = `translateY(${lerp(14, 0, titleIn).toFixed(1)}px)`;
+      finale.querySelector(".finale-title").style.opacity = String(titleIn);
+      finale.querySelector(".finale-title").style.transform = `translateY(${lerp(20, 0, titleIn).toFixed(1)}px)`;
+      finale.querySelector(".finale-sub").style.opacity = String(subIn);
+      finale.querySelector(".finale-sub").style.transform = `translateY(${lerp(14, 0, subIn).toFixed(1)}px)`;
+      finale.querySelector(".finale-brands").style.opacity = String(brandIn);
+      finale.querySelector(".finale-brands").style.transform = `translateY(${lerp(12, 0, brandIn).toFixed(1)}px)`;
+    } else {
+      sceneWorld.style.filter = "none";
+      sceneWorld.style.transform = "none";
+      finale.style.opacity = "0";
+    }
+  };
+
+  window.renderAt(0);
+})();
+</script>
+</body>
+</html>

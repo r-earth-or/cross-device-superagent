@@ -1,0 +1,65 @@
+{
+  "register": {
+    "protocolVersion": 1,
+    "workerId": "desk",
+    "instanceId": "10000000-0000-4000-8000-000000000006",
+    "hostname": "workstation",
+    "runtime": {
+      "version": "0.1.0",
+      "build": "0cc319632652bce5c4104cff3508e05ad06f32cba5a7142179e740977e7418cd",
+      "node": "24.11.0",
+      "platform": "linux",
+      "arch": "x64",
+      "updatable": true
+    },
+    "plugins": [
+      {
+        "id": "claude-code",
+        "capabilities": [
+          "start",
+          "report"
+        ],
+        "source": {
+          "kind": "official",
+          "package": "@cross-device-superagent/claude-code-worker-context",
+          "version": "0.1.0",
+          "repository": "https://github.com/r-earth-or/claude-code-worker-context"
+        }
+      }
+    ]
+  },
+  "submit": {
+    "text": "说明这个工作区的用途。"
+  },
+  "dispatch": {
+    "dispatchId": "10000000-0000-4000-8000-000000000002",
+    "taskId": "10000000-0000-4000-8000-000000000001",
+    "pluginId": "claude-code",
+    "goal": "说明这个工作区的用途。"
+  },
+  "started": {
+    "dispatchId": "10000000-0000-4000-8000-000000000002",
+    "bindingId": "10000000-0000-4000-8000-000000000003",
+    "harnessSessionRef": "10000000-0000-4000-8000-000000000004"
+  },
+  "result": {
+    "dispatchId": "10000000-0000-4000-8000-000000000002",
+    "status": "completed",
+    "summary": "已说明该工作区用于跨设备派工验收。"
+  },
+  "report": {
+    "bindingId": "10000000-0000-4000-8000-000000000003",
+    "harnessSessionRef": "10000000-0000-4000-8000-000000000004",
+    "reportId": "10000000-0000-4000-8000-000000000005",
+    "kind": "user_change",
+    "body": {
+      "text": "别发布，只跑测试。"
+    }
+  },
+  "receipt": {
+    "status": "saved",
+    "reportId": "10000000-0000-4000-8000-000000000005",
+    "receivedAt": "2026-11-29T17:00:00.000Z",
+    "duplicate": false
+  }
+}

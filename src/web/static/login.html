@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Superagent 登录</title>
+<link rel="stylesheet" href="/web/static/style.css">
+</head>
+<body class="auth">
+<main class="card">
+  <h1>Superagent</h1>
+  <p class="hint" id="login-hint">输入密码进入工作台。</p>
+  <form id="login-form" method="post" action="#">
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit">登录</button>
+  </form>
+  <form id="change-form" method="post" action="#" hidden>
+    <p class="hint">首次登录，请设置新密码（至少 8 个字符）。</p>
+    <label for="new-password">新密码</label>
+    <input id="new-password" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="confirm-password">确认新密码</label>
+    <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" required>
+    <button type="submit">设置新密码</button>
+  </form>
+  <p class="error" id="error" role="alert" hidden></p>
+</main>
+<script type="module" src="/web/static/login.js"></script>
+</body>
+</html>

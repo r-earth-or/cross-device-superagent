@@ -1,0 +1,168 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout superagent-core
+        uses: actions/checkout@v4
+        with:
+          path: superagent-core
+
+      - name: Checkout claude-code-worker-context
+        uses: actions/checkout@v4
+        with:
+          repository: r-earth-or/claude-code-worker-context
+          path: claude-code-worker-context
+
+      - name: Checkout codex-worker-context
+        uses: actions/checkout@v4
+        with:
+          repository: r-earth-or/codex-worker-context
+          path: codex-worker-context
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify tag matches package.json version
+        if: github.ref_type == 'tag'
+        working-directory: superagent-core
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const expected = `v${pkg.version}`;
+            if (process.env.GITHUB_REF_NAME !== expected) {
+              console.error(`Tag ${process.env.GITHUB_REF_NAME} does not match ${expected}`);
+              process.exit(1);
+            }
+            console.log("Version OK:", expected);
+          '
+
+      - name: Install and build plugins
+        run: |
+          (cd claude-code-worker-context && npm ci && npm run build)
+          (cd codex-worker-context && npm ci && npm run build)
+
+      - name: Install, typecheck, build Worker, and test
+        working-directory: superagent-core
+        run: |
+          npm ci
+          npx tsc --noUnusedLocals --noUnusedParameters --noEmit
+          npx tsc -p tsconfig.web.json --noUnusedLocals --noUnusedParameters --noEmit
+          npm run build:worker
+          npm test
+
+  publish-image:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/superagent-core
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
+            type=sha
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest image build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/superagent-core
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  publish-release:
+    needs: [verify, publish-image]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies (standalone) and build Worker release
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+            for (const [key, entry] of Object.entries(lock.packages)) {
+              if (!key.startsWith("../")) continue;
+              fs.mkdirSync(key, { recursive: true });
+              fs.writeFileSync(path.join(key, "package.json"), JSON.stringify({ name: entry.name, version: entry.version }));
+            }
+          '
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:worker
+          (cd dist/release && sha256sum superagent-worker.mjs manifest.json > SHA256SUMS.txt)
+
+      - name: Attest Worker release artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/release/superagent-worker.mjs
+            dist/release/manifest.json
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/release/superagent-worker.mjs \
+            dist/release/manifest.json \
+            dist/release/SHA256SUMS.txt \
+            --generate-notes \
+            --title "$GITHUB_REF_NAME"

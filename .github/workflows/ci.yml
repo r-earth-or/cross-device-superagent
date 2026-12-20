@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout superagent-core
+        uses: actions/checkout@v4
+        with:
+          path: superagent-core
+
+      - name: Checkout claude-code-worker-context
+        uses: actions/checkout@v4
+        with:
+          repository: r-earth-or/claude-code-worker-context
+          path: claude-code-worker-context
+
+      - name: Checkout codex-worker-context
+        uses: actions/checkout@v4
+        with:
+          repository: r-earth-or/codex-worker-context
+          path: codex-worker-context
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install and build plugins
+        run: |
+          (cd claude-code-worker-context && npm ci && npm run build)
+          (cd codex-worker-context && npm ci && npm run build)
+
+      - name: Install dependencies
+        working-directory: superagent-core
+        run: npm ci
+
+      - name: Typecheck (server + web, strict unused checks)
+        working-directory: superagent-core
+        run: |
+          npx tsc --noUnusedLocals --noUnusedParameters --noEmit
+          npx tsc -p tsconfig.web.json --noUnusedLocals --noUnusedParameters --noEmit
+
+      - name: Build Worker bundle
+        working-directory: superagent-core
+        run: npm run build:worker
+
+      - name: Run tests
+        working-directory: superagent-core
+        run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build standalone center Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

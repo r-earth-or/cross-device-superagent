@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>架构总览</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="canvas" style="width:1080px;height:540px">
+  <div class="dot-grid"></div>
+
+  <!-- Concentric halo around central hub -->
+  <div class="orbit outer" style="top:300px;width:336px;height:336px"></div>
+  <div class="orbit inner" style="top:300px;width:268px;height:268px"></div>
+
+  <svg class="wires" viewBox="0 0 1080 540">
+    <defs>
+      <filter id="glow-cyan" x="-40%" y="-40%" width="180%" height="180%">
+        <feGaussianBlur stdDeviation="4.5" result="blur"/>
+        <feMerge>
+          <feMergeNode in="blur"/>
+          <feMergeNode in="SourceGraphic"/>
+        </feMerge>
+      </filter>
+      <linearGradient id="beam-cyan" x1="0%" y1="100%" x2="100%" y2="0%">
+        <stop offset="0%" stop-color="#6366F1"/>
+        <stop offset="50%" stop-color="#38BDF8"/>
+        <stop offset="100%" stop-color="#E0F2FE"/>
+      </linearGradient>
+      <linearGradient id="beam-down" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.25"/>
+        <stop offset="55%" stop-color="#38BDF8"/>
+        <stop offset="100%" stop-color="#FFFFFF"/>
+      </linearGradient>
+      <marker id="arr-muted" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="#64748B"/>
+      </marker>
+      <marker id="arr-cyan" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="#38BDF8"/>
+      </marker>
+    </defs>
+
+    <!-- User prompt beam straight down into hub -->
+    <path d="M540,92 L540,196" fill="none" stroke="url(#beam-down)" stroke-width="5" opacity="0.45" filter="url(#glow-cyan)"/>
+    <path d="M540,92 L540,194" fill="none" stroke="#E0F2FE" stroke-width="2" marker-end="url(#arr-cyan)"/>
+
+    <!-- Left Wing radiating fibers -->
+    <path class="line-base" d="M412,272 C356,272 350,196 300,196"/>
+    <path class="line-dash" d="M412,272 C356,272 350,196 300,196" marker-end="url(#arr-muted)"/>
+    <path class="line-base" d="M412,328 C356,328 350,404 300,404"/>
+    <path class="line-dash" d="M412,328 C356,328 350,404 300,404" marker-end="url(#arr-muted)"/>
+
+    <!-- Right Wing radiating fibers -->
+    <path class="line-beam-glow" d="M668,272 C724,272 730,196 780,196"/>
+    <path class="line-beam-core" d="M668,272 C724,272 730,196 780,196" marker-end="url(#arr-cyan)"/>
+    <path class="line-base" d="M668,328 C724,328 730,404 780,404"/>
+    <path class="line-dash" d="M668,328 C724,328 730,404 780,404" marker-end="url(#arr-muted)"/>
+
+    <!-- Glowing terminal anchor dots -->
+    <circle cx="540" cy="198" r="4.5" fill="#7DD3FC"/>
+    <circle cx="412" cy="272" r="4" fill="#38BDF8" opacity="0.8"/>
+    <circle cx="412" cy="328" r="4" fill="#38BDF8" opacity="0.8"/>
+    <circle cx="668" cy="272" r="5" fill="#FFFFFF" filter="url(#glow-cyan)"/>
+    <circle cx="668" cy="328" r="4" fill="#38BDF8" opacity="0.8"/>
+    <circle cx="780" cy="196" r="4.5" fill="#38BDF8"/>
+  </svg>
+
+  <!-- Top Center: User entry pill -->
+  <div class="top-pill" style="top:46px">
+    <span class="dot"></span>
+    <span>你 · 在 Web / CLI 输入一句话</span>
+  </div>
+
+  <!-- Center Hub -->
+  <div class="card center-anchor hub" style="left:540px;top:300px;width:256px;height:204px;padding:24px 20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px">
+    <div class="icon-box hub-blue">
+      <svg class="ico lg" viewBox="0 0 24 24">
+        <rect x="3" y="3" width="6" height="6" rx="1.5"/>
+        <rect x="15" y="3" width="6" height="6" rx="1.5"/>
+        <rect x="9" y="15" width="6" height="6" rx="1.5"/>
+        <path d="M6 9v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9M12 13v2"/>
+      </svg>
+    </div>
+    <div style="text-align:center">
+      <div class="title lg" style="font-size:17.5px;letter-spacing:-0.02em">cross-device-superagent</div>
+      <div class="sub" style="margin-top:4px;color:#93C5FD">自托管调度中心</div>
+    </div>
+    <div class="chips" style="justify-content:center">
+      <span class="chip cyan">统一入口</span>
+      <span class="chip cyan">项目路由</span>
+      <span class="chip cyan">跨端记忆</span>
+    </div>
+  </div>
+
+  <!-- Subtle edge labels -->
+  <div class="wing-label" style="left:46px;top:106px">← 边缘设备</div>
+  <div class="wing-label" style="right:46px;top:106px">边缘设备 →</div>
+
+  <!-- Left Wing: 2 Devices -->
+  <div class="card" style="left:46px;top:140px;width:252px;padding:16px 18px;display:flex;flex-direction:column;gap:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="icon-box dev">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>
+        </div>
+        <div>
+          <div class="title">办公室 MacBook</div>
+          <div class="sub">macOS · 在线</div>
+        </div>
+      </div>
+      <div class="logo-tile"><img src="logos/claudecode.svg" alt="Claude Code"></div>
+    </div>
+    <div class="chips">
+      <span class="chip mono">CLAUDE.md</span>
+      <span class="chip">历史会话</span>
+    </div>
+  </div>
+
+  <div class="card" style="left:46px;top:348px;width:252px;padding:16px 18px;display:flex;flex-direction:column;gap:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="icon-box dev">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/></svg>
+        </div>
+        <div>
+          <div class="title">内网测试服务器</div>
+          <div class="sub">Linux · 在线</div>
+        </div>
+      </div>
+      <div class="logo-tile"><img src="logos/codex.svg" alt="Codex"></div>
+    </div>
+    <div class="chips">
+      <span class="chip mono">AGENTS.md</span>
+      <span class="chip">运行中服务</span>
+    </div>
+  </div>
+
+  <!-- Right Wing: 2 Devices (top highlighted as active beam target) -->
+  <div class="card active-cyan" style="left:782px;top:140px;width:252px;padding:16px 18px;display:flex;flex-direction:column;gap:14px">
+    <div class="floating-badge">⚡ 执行中</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="icon-box dev cyan">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/></svg>
+        </div>
+        <div>
+          <div class="title">家里台式机</div>
+          <div class="sub" style="color:#7DD3FC">原目录现场运行</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:5px">
+        <div class="logo-tile"><img src="logos/codex.svg" alt="Codex"></div>
+        <div class="logo-tile"><img src="logos/claudecode.svg" alt="Claude Code"></div>
+      </div>
+    </div>
+    <div class="chips">
+      <span class="chip cyan">Skills · MCP</span>
+      <span class="chip cyan">本地代码</span>
+    </div>
+  </div>
+
+  <div class="card" style="left:782px;top:348px;width:252px;padding:16px 18px;display:flex;flex-direction:column;gap:14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="icon-box dev">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9zM9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg>
+        </div>
+        <div>
+          <div class="title">GPU 工作站</div>
+          <div class="sub">Linux · 在线</div>
+        </div>
+      </div>
+      <div class="logo-tile"><img src="logos/codex.svg" alt="Codex"></div>
+    </div>
+    <div class="chips">
+      <span class="chip">训练脚本</span>
+      <span class="chip">历史会话</span>
+    </div>
+  </div>
+
+  <!-- Bottom note -->
+  <div style="position:absolute;left:50%;bottom:28px;transform:translateX(-50%);font-size:12.5px;color:#64748B;white-space:nowrap">
+    Worker 单向出站连接中心 · 边缘设备无需开放公网端口 · 数据与代码留在本地
+  </div>
+</div>
+</body>
+</html>

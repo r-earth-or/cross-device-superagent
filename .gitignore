@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.superagent/
+.superagent-center/
+.superagent-worker/
+.env
+uploads/
+cli-token
+initial-password.txt
+worker.env
+worker.env.json
+*.log
+.DS_Store

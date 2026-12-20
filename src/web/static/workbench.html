@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Superagent 工作台</title>
+<link rel="stylesheet" href="/web/static/style.css">
+<script type="module" src="/web/static/workbench.js"></script>
+</head>
+<body class="app" id="workbench-app">
+<header class="topbar">
+  <a class="brand" href="/" aria-label="Superagent">
+    <span class="mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 2.5l2.6 6.1 6.4.6-4.9 4.3 1.5 6.4L12 16.6l-5.6 3.3 1.5-6.4L3 9.2l6.4-.6z" fill="currentColor"/></svg>
+    </span>
+    <span class="brand-name">Superagent</span>
+  </a>
+  <nav class="tabs" aria-label="视图">
+    <button type="button" class="tab" data-view="dialogue" aria-selected="true">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5z"/></svg>
+      <span class="tab-label">对话</span><span class="count" id="question-count" hidden></span>
+    </button>
+    <button type="button" class="tab" data-view="tasks" aria-selected="false">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>
+      <span class="tab-label">任务</span>
+    </button>
+    <button type="button" class="tab" data-view="settings" aria-selected="false">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span class="tab-label">设置</span>
+    </button>
+  </nav>
+  <div class="topbar-right">
+    <span class="pill agent-pill tone-bad" id="agent-state" hidden></span>
+    <button type="button" class="icon-btn split-toggle" id="preview-toggle" aria-expanded="false" aria-controls="preview-pane" aria-label="打开/关闭右侧分栏" title="打开/关闭右侧分栏">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M13 4v16"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="views">
+  <section class="view view-home" id="view-dialogue" aria-label="主会话">
+    <div class="chat">
+      <button type="button" class="summary-trigger chat-corner" id="summary-toggle" aria-expanded="false" aria-controls="summary-popover" title="输出内容与设备、任务动态">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        <span class="summary-label">输出</span>
+        <span class="summary-badge" id="summary-badge" hidden></span>
+      </button>
+      <aside class="summary-popover" id="summary-popover" aria-label="摘要、输出内容与概览" hidden>
+        <header class="summary-head">
+          <div class="summary-tabs" role="tablist" aria-label="摘要分页">
+            <button type="button" role="tab" class="preview-tab" id="summary-tab-outputs" aria-selected="true">输出内容</button>
+            <button type="button" role="tab" class="preview-tab" id="summary-tab-overview" aria-selected="false">概览</button>
+          </div>
+          <div class="summary-head-actions">
+            <button type="button" class="icon-btn small-icon" id="summary-close" aria-label="关闭摘要" title="关闭">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="summary-body" id="summary-outputs-panel">
+          <div class="summary-filters" id="summary-filters" role="group" aria-label="按类型筛选输出">
+            <button type="button" class="filter-chip is-active" data-kind="all">全部</button>
+            <button type="button" class="filter-chip" data-kind="web">网页</button>
+            <button type="button" class="filter-chip" data-kind="doc">文件</button>
+          </div>
+          <ul class="summary-outputs" id="summary-outputs-list" tabindex="0" aria-label="输出列表"></ul>
+          <p class="empty compact-empty" id="summary-outputs-empty" hidden>暂无输出内容。</p>
+        </div>
+        <div class="summary-body" id="summary-overview-panel" hidden>
+          <section class="rail-card" aria-labelledby="home-devices-title">
+            <header class="rail-head">
+              <h2 id="home-devices-title">设备</h2>
+              <span class="rail-meta" id="home-devices-meta"></span>
+            </header>
+            <ul class="device-rows" id="home-devices"></ul>
+          </section>
+
+          <section class="rail-card collapsible" id="home-tasks" aria-labelledby="home-tasks-title">
+            <button type="button" class="rail-head rail-toggle" id="home-tasks-toggle" aria-expanded="false" aria-controls="home-tasks-body">
+              <span class="rail-title" id="home-tasks-title">任务</span>
+              <span class="rail-count" id="home-tasks-count"></span>
+              <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="rail-body" id="home-tasks-body" hidden>
+              <ul class="digest" id="home-task-list"></ul>
+              <button type="button" class="link rail-more" id="home-tasks-all">查看全部任务 →</button>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <div class="history" id="history">
+        <div class="history-inner">
+          <section class="welcome" id="welcome" hidden>
+            <div class="welcome-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 2.5l2.6 6.1 6.4.6-4.9 4.3 1.5 6.4L12 16.6l-5.6 3.3 1.5-6.4L3 9.2l6.4-.6z" fill="currentColor"/></svg>
+            </div>
+            <h1 class="welcome-title" id="welcome-title">今天想做点什么？</h1>
+            <p class="welcome-sub">说出你的需求，<span data-product-name>本系统</span>会挑一台合适的设备去完成。</p>
+            <div class="welcome-suggestions" id="welcome-suggestions">
+              <button type="button" class="suggestion" data-prompt="我的设备现在都在忙什么？">我的设备现在都在忙什么？</button>
+              <button type="button" class="suggestion" data-prompt="继续昨天没做完的事">继续昨天没做完的事</button>
+              <button type="button" class="suggestion" data-prompt="帮我跑一下项目的测试，失败了告诉我原因">帮我跑一下项目的测试</button>
+            </div>
+            <div class="welcome-card" id="welcome-devices" hidden>
+              <div>
+                <strong>还没有连接设备</strong>
+                <p class="muted">添加一台电脑或服务器，任务就能派过去执行。</p>
+              </div>
+              <button type="button" id="welcome-add-device">添加设备</button>
+            </div>
+          </section>
+          <button type="button" class="link" id="load-older" hidden>加载更早消息</button>
+          <ol class="messages" id="messages"></ol>
+          <div class="thinking-indicator" id="thinking-indicator" role="status" aria-live="polite" hidden>
+            <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="thinking-text" id="thinking-text"></span>
+            <button type="button" class="link thinking-link" id="thinking-link" hidden>查看任务</button>
+          </div>
+        </div>
+      </div>
+      <div class="chat-foot">
+        <div class="question-cards" id="question-cards"></div>
+        <form class="composer" id="composer" method="post" action="#">
+          <ul class="composer-attachments" id="composer-attachments" aria-label="附件" hidden></ul>
+          <textarea id="composer-text" rows="1" maxlength="32768" placeholder="有什么需要帮忙的？可粘贴或拖入图片、文件" aria-label="消息"></textarea>
+          <div class="composer-bar">
+            <input type="file" id="composer-file" multiple hidden>
+            <button type="button" class="attach-btn" id="composer-attach" aria-label="添加图片或文件" title="添加图片或文件">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>
+            </button>
+            <span class="composer-hint" id="composer-shortcut-hint">Ctrl + Enter 发送</span>
+            <button type="button" class="stop-btn" id="composer-stop" aria-label="停止思考" title="停止当前思考" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>
+            </button>
+            <button type="submit" class="send" id="composer-send" aria-label="发送" title="发送">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+            </button>
+          </div>
+        </form>
+        <p class="error" id="composer-error" hidden></p>
+      </div>
+    </div>
+
+    <div class="split-handle" id="split-handle" role="separator" aria-orientation="vertical" aria-label="调整分栏宽度" hidden></div>
+    <aside class="preview-pane" id="preview-pane" aria-label="右侧多标签工作区" hidden>
+      <header class="preview-head">
+        <div class="preview-tab-strip" id="preview-tabs" role="tablist" aria-label="已打开标签"></div>
+        <div class="preview-actions">
+          <button type="button" class="icon-btn small-icon" id="preview-new-tab" aria-label="新建标签" title="新建预览或文件标签">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          </button>
+          <button type="button" class="icon-btn small-icon" id="preview-reload" aria-label="刷新当前标签" title="刷新" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6L20 9"/><path d="M20 4v5h-5"/></svg>
+          </button>
+          <a class="btn-link small" id="preview-download" download hidden>下载</a>
+          <a class="btn-link small secondary-link" id="preview-external" target="_blank" rel="noopener noreferrer" hidden>新标签</a>
+          <button type="button" class="icon-btn small-icon" id="preview-close" aria-label="关闭分栏" title="关闭分栏">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="preview-panels" id="preview-panels"></div>
+    </aside>
+  </section>
+
+  <section class="view view-page" id="view-tasks" aria-label="任务清单" hidden>
+    <header class="page-head">
+      <h1>任务</h1>
+    </header>
+    <form class="toolbar" id="task-filters" role="search" method="post" action="#">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+        <input type="search" id="task-search" placeholder="搜索任务文本或摘要" aria-label="搜索任务">
+      </div>
+      <div id="task-status" class="select-menu"></div>
+      <div id="task-archived" class="select-menu"></div>
+    </form>
+    <p class="error" id="tasks-error" hidden></p>
+    <ul class="task-list" id="task-list"></ul>
+    <p class="empty" id="tasks-empty" hidden>没有符合条件的任务。</p>
+  </section>
+
+  <section class="view view-page" id="view-devices" aria-label="设置 · 设备" hidden>
+    <header class="page-head">
+      <div class="page-head-row">
+        <div>
+          <h1>设备</h1>
+          <p class="muted" id="catalog-meta"></p>
+        </div>
+        <div class="page-head-actions">
+          <button type="button" class="small" id="device-add">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            新建设备
+          </button>
+        </div>
+      </div>
+    </header>
+    <nav class="settings-nav" aria-label="设置分类">
+      <button type="button" class="settings-nav-item" data-subview="settings">通用</button>
+      <button type="button" class="settings-nav-item" data-subview="devices">设备</button>
+    </nav>
+    <p class="error" id="catalog-error" hidden></p>
+    <div class="devices" id="devices"></div>
+  </section>
+
+  <section class="view view-page" id="view-settings" aria-label="设置" hidden>
+    <header class="page-head"><h1>设置</h1></header>
+    <nav class="settings-nav" aria-label="设置分类">
+      <button type="button" class="settings-nav-item" data-subview="settings">通用</button>
+      <button type="button" class="settings-nav-item" data-subview="devices">设备</button>
+    </nav>
+
+    <div class="settings-layout">
+      <nav class="settings-sections" aria-label="通用设置目录">
+        <a href="#settings-look">使用偏好</a>
+        <a href="#settings-models">模型接入</a>
+        <a href="#settings-dream">做梦与记忆整理</a>
+        <a href="#settings-security">账户与安全</a>
+      </nav>
+      <div class="settings-content">
+        <section class="settings-group" aria-labelledby="settings-look">
+          <h2 id="settings-look">使用偏好</h2>
+          <div class="card settings-row">
+            <div class="settings-text">
+              <strong>主题</strong>
+              <p class="muted">跟随系统，或固定为浅色、深色。</p>
+            </div>
+            <div class="segmented" id="theme-options" role="radiogroup" aria-label="主题">
+              <button type="button" role="radio" data-theme-choice="system" aria-checked="true">跟随系统</button>
+              <button type="button" role="radio" data-theme-choice="light" aria-checked="false">浅色</button>
+              <button type="button" role="radio" data-theme-choice="dark" aria-checked="false">深色</button>
+            </div>
+          </div>
+          <div class="card settings-row">
+            <div class="settings-text">
+              <strong>发送快捷键</strong>
+              <p class="muted">Shift + Enter 换行。</p>
+            </div>
+            <div class="segmented" id="send-options" role="radiogroup" aria-label="发送快捷键">
+              <button type="button" role="radio" data-send-shortcut="enter" aria-checked="false">Enter</button>
+              <button type="button" role="radio" data-send-shortcut="ctrl-enter" aria-checked="true">Ctrl + Enter</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-group" aria-labelledby="settings-models">
+          <h2 id="settings-models">模型接入</h2>
+          <form class="card settings-row" id="model-compaction-form" method="post" action="#">
+            <div class="settings-text">
+              <strong>自动压缩阈值</strong>
+              <p class="muted">上下文用量超过设定比例后，Pi 会自动压缩较早的消息。</p>
+              <p id="model-compaction-status" role="status" hidden></p>
+            </div>
+            <div class="model-compaction-actions">
+              <input type="number" id="model-compaction-percent" min="1" max="99" step="1" placeholder="Pi 默认" aria-label="自动压缩阈值百分比">
+              <button type="submit" id="model-compaction-save" class="secondary" disabled>保存阈值</button>
+            </div>
+          </form>
+          <div class="card model-routing-card">
+            <div class="settings-row">
+              <div class="settings-text">
+                <strong>首选与备选模型</strong>
+                <p class="muted">支持设置首选模型与故障降级备选模型；未配置时沿用服务端环境变量。</p>
+              </div>
+              <div class="row-actions">
+                <button type="button" class="secondary" id="mp-open-manage">模型接入管理</button>
+                <button type="button" id="model-routing-save">保存主备</button>
+              </div>
+            </div>
+            <div class="model-routing-grid">
+              <div class="model-routing-row">
+                <span class="model-routing-label">首选模型</span>
+                <div class="select-menu" id="model-primary"></div>
+                <button type="button" class="secondary small" id="model-test-primary">测试首选</button>
+              </div>
+              <div class="model-routing-row">
+                <span class="model-routing-label">备选模型</span>
+                <div class="select-menu" id="model-fallback"></div>
+                <button type="button" class="secondary small" id="model-test-fallback">测试备选</button>
+              </div>
+            </div>
+          </div>
+          <p class="error" id="models-error" hidden></p>
+          <p class="notice" id="models-notice" hidden></p>
+        </section>
+
+        <section class="settings-group" aria-labelledby="settings-dream">
+          <h2 id="settings-dream">做梦与记忆整理</h2>
+          <div class="card settings-row">
+            <div class="settings-text">
+              <strong>空闲自动整理</strong>
+              <p class="muted" id="dream-summary">系统空闲时启动独立会话回顾主对话、任务与边缘设备动态，更新 MEMORY.md 与项目摘要。</p>
+            </div>
+            <div class="row-actions dream-actions">
+              <input type="checkbox" role="switch" class="switch" id="dream-toggle" aria-label="空闲自动整理" disabled>
+              <button type="button" id="dream-run">立即做梦</button>
+            </div>
+          </div>
+          <div class="card settings-row">
+            <div class="settings-text">
+              <strong>整理周期与开始时间</strong>
+              <p class="muted" id="dream-next-run">下次计划：待加载</p>
+            </div>
+            <div class="row-actions dream-schedule-inputs">
+              <label for="dream-interval-hours">周期(小时)</label>
+              <input id="dream-interval-hours" type="number" min="1" max="720" step="1">
+              <label for="dream-start-time">开始时间</label>
+              <input id="dream-start-time" type="time">
+              <button type="button" class="secondary" id="dream-schedule-save">保存计划</button>
+            </div>
+          </div>
+          <p class="error" id="dream-error" hidden></p>
+          <p class="notice" id="dream-notice" hidden></p>
+          <div class="card">
+            <details class="settings-details" id="dream-details">
+              <summary><strong>记忆索引与整理记录</strong><span class="muted" id="dream-stats-label">点击展开查看 MEMORY.md 与回滚历史</span></summary>
+              <pre id="dream-memory-preview" class="muted"></pre>
+              <div id="dream-runs"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="settings-group" aria-labelledby="settings-security">
+          <h2 id="settings-security">账户与安全</h2>
+          <div class="card">
+            <details class="settings-details" id="password-details">
+              <summary><strong>修改密码</strong><span class="muted">修改后其它已登录的窗口需要重新登录</span></summary>
+              <form id="password-form" method="post" action="#">
+                <label for="pw-current">当前密码</label>
+                <input id="pw-current" type="password" autocomplete="current-password" required>
+                <label for="pw-new">新密码（至少 8 个字符）</label>
+                <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
+                <label for="pw-confirm">确认新密码</label>
+                <input id="pw-confirm" type="password" autocomplete="new-password" minlength="8" required>
+                <button type="submit">修改密码</button>
+              </form>
+              <p class="error" id="password-error" hidden></p>
+              <p class="notice" id="password-notice" hidden></p>
+            </details>
+          </div>
+          <div class="card settings-row">
+            <div class="settings-text">
+              <strong>退出登录</strong>
+              <p class="muted">退出后需要重新输入密码。</p>
+            </div>
+            <button type="button" class="secondary" id="logout">退出</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" aria-label="任务详情" hidden>
+  <header class="drawer-head">
+    <h2 id="drawer-title">任务详情</h2>
+    <button type="button" class="icon-btn" id="drawer-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="drawer-body">
+    <p class="task-text" id="drawer-text"></p>
+    <div class="chips" id="drawer-chips"></div>
+    <div class="summary md-content" id="drawer-summary"></div>
+    <div class="actions">
+      <button type="button" class="danger" id="task-cancel">取消任务</button>
+      <button type="button" class="secondary" id="task-archive">归档</button>
+      <button type="button" class="secondary" id="task-unarchive">取消归档</button>
+    </div>
+    <p class="error" id="drawer-error" hidden></p>
+    <h3>时间线</h3>
+    <p class="muted" id="timeline-note" hidden></p>
+    <ol class="timeline" id="timeline"></ol>
+  </div>
+</aside>
+
+<dialog class="modal device-settings-modal" id="device-settings" aria-labelledby="device-settings-title">
+  <header class="modal-head">
+    <h2 id="device-settings-title">设备设置</h2>
+    <button type="button" class="icon-btn" id="device-settings-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="modal-body" id="device-settings-body"></div>
+</dialog>
+
+<dialog class="modal device-settings-modal" id="device-plugins" aria-labelledby="device-plugins-title">
+  <header class="modal-head">
+    <h2 id="device-plugins-title">插件与版本</h2>
+    <button type="button" class="icon-btn" id="device-plugins-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="modal-body" id="device-plugins-body"></div>
+</dialog>
+
+<dialog class="modal session-modal" id="session-browser" aria-labelledby="sessions-title">
+  <header class="modal-head">
+    <div class="session-modal-title">
+      <button type="button" class="icon-btn" id="excerpt-back" aria-label="返回会话列表" title="返回会话列表" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <h2 id="sessions-title">会话</h2>
+    </div>
+    <button type="button" class="icon-btn" id="sessions-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="modal-body session-modal-body">
+    <div class="session-pane" id="session-pane">
+      <div id="sessions-index" hidden></div>
+      <div class="harness-tabs session-tabs" id="session-tabs" role="tablist" aria-label="执行端" hidden></div>
+      <p class="muted" id="sessions-meta"></p>
+      <p class="error" id="sessions-error" hidden></p>
+      <ul class="session-list" id="session-list"></ul>
+    </div>
+    <article class="excerpt" id="excerpt" hidden>
+      <header class="panel-head"><h3 id="excerpt-title"></h3><span class="muted" id="excerpt-meta"></span></header>
+      <section class="excerpt-goal" id="excerpt-goal" aria-labelledby="excerpt-goal-title" hidden>
+        <div class="panel-head"><h4 id="excerpt-goal-title">会话目标</h4><span class="muted" id="excerpt-goal-status"></span></div>
+        <p id="excerpt-goal-text"></p>
+      </section>
+      <div class="excerpt-scroll" id="excerpt-scroll">
+        <ol class="excerpt-messages" id="excerpt-text"></ol>
+      </div>
+      <p class="error" id="excerpt-error" hidden></p>
+      <button type="button" class="secondary small" id="excerpt-more" hidden>加载更多对话</button>
+      <form class="excerpt-append" id="excerpt-append" method="post" action="#" hidden>
+        <label for="excerpt-append-text">追加到此会话</label>
+        <textarea id="excerpt-append-text" rows="2" maxlength="32768" placeholder="输入消息" required></textarea>
+        <div class="excerpt-append-actions">
+          <button type="submit" class="small" id="excerpt-append-send">发送</button>
+          <span class="muted" id="excerpt-append-feedback" role="status" hidden></span>
+          <button type="button" class="link" id="excerpt-append-task" hidden>查看任务</button>
+        </div>
+      </form>
+    </article>
+  </div>
+</dialog>
+
+<dialog class="modal" id="enroll-dialog" aria-labelledby="enroll-title">
+  <header class="modal-head">
+    <h2 id="enroll-title">新建设备</h2>
+    <button type="button" class="icon-btn" id="enroll-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <form class="modal-body" id="enroll-form" method="post" action="#">
+    <label for="enroll-name">设备名称</label>
+    <input id="enroll-name" type="text" maxlength="80" required placeholder="例如：家里的 MacBook" autocomplete="off">
+
+    <fieldset class="option-list">
+      <legend>部署选项</legend>
+      <label class="option">
+        <span class="option-text">
+          <strong>自动发现助手已有项目</strong>
+          <span class="muted">允许已安装的插件自动接入设备上已有的项目目录（插件需在设备设置中手动安装）。</span>
+        </span>
+        <input type="checkbox" class="switch" id="enroll-auto" checked>
+      </label>
+      <p class="option-warn" id="enroll-auto-warn" hidden>关闭后只会接入你手动指定的目录：在 <code>~/.superagent-worker/worker.env</code>（Windows 为 <code>worker.env.json</code>）里用 <code>SUPERAGENT_WORKSPACES</code> 列出允许使用的项目目录，然后重启 Worker。插件请在「设备设置」中手动安装。</p>
+      <label class="option">
+        <span class="option-text">
+          <strong>部署后生成项目摘要</strong>
+          <span class="muted">允许读取项目说明和近期会话，为每个项目生成摘要，供任务分派参考。</span>
+        </span>
+        <input type="checkbox" class="switch" id="enroll-profile" checked>
+      </label>
+      <label class="option">
+        <span class="option-text">
+          <strong>继续对话后同步简报</strong>
+          <span class="muted">由<span data-product-name>本系统</span>下发的任务，如果你之后直接在助手里接着聊，允许助手把简报（你说了什么、它做了什么）发回<span data-product-name>本系统</span>，交给负责该任务的管家同步进度。只针对<span data-product-name>本系统</span>建立的任务，其它会话不受影响。</span>
+        </span>
+        <input type="checkbox" class="switch" id="enroll-brief" checked>
+      </label>
+    </fieldset>
+    <p class="error" id="enroll-error" hidden></p>
+    <div class="modal-actions">
+      <button type="button" class="secondary" id="enroll-cancel">取消</button>
+      <button type="submit" id="enroll-submit">生成安装命令</button>
+    </div>
+  </form>
+  <div class="modal-body" id="enroll-result" hidden>
+    <p>为 <strong id="enroll-device-label"></strong> 安装，任选一种方式：</p>
+    <div class="segmented enroll-mode" role="tablist" aria-label="安装方式">
+      <button type="button" role="tab" id="enroll-mode-command" aria-selected="true" aria-controls="enroll-command-panel">终端命令</button>
+      <button type="button" role="tab" id="enroll-mode-agent" aria-selected="false" aria-controls="enroll-agent-panel">交给 Agent</button>
+    </div>
+    <div id="enroll-command-panel" role="tabpanel" aria-labelledby="enroll-mode-command">
+      <p class="muted small-text">Linux / macOS 终端：</p>
+      <div class="command-box">
+        <code id="enroll-command"></code>
+        <button type="button" class="small" id="enroll-copy">复制</button>
+      </div>
+      <p class="muted small-text">Windows PowerShell：</p>
+      <div class="command-box">
+        <code id="enroll-win-command"></code>
+        <button type="button" class="small" id="enroll-copy-win">复制</button>
+      </div>
+    </div>
+    <div id="enroll-agent-panel" role="tabpanel" aria-labelledby="enroll-mode-agent" hidden>
+      <p class="muted small-text">把下面这段话发给这台设备上的 Claude Code、Codex 等编程助手，让它替你完成安装：</p>
+      <div class="command-box prompt-box">
+        <pre id="enroll-prompt"></pre>
+        <button type="button" class="small" id="enroll-copy-prompt">复制</button>
+      </div>
+    </div>
+    <p class="muted small-text">安装码只能使用一次，<span id="enroll-expiry"></span>后失效。支持 Linux、macOS 与 Windows。<span id="enroll-release"></span></p>
+    <div class="enroll-status" id="enroll-status" role="status" aria-live="polite">
+      <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="enroll-status-text">等待设备连接…</span>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="secondary" id="enroll-again">重新生成</button>
+      <button type="button" id="enroll-done">完成</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog class="modal model-provider-modal" id="model-provider-dialog" aria-labelledby="mp-form-title">
+  <header class="modal-head">
+    <div class="session-modal-title">
+      <button type="button" class="icon-btn" id="mp-back" aria-label="返回接入列表" title="返回接入列表" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <h2 id="mp-form-title">模型接入管理</h2>
+    </div>
+    <button type="button" class="icon-btn" id="mp-dialog-close" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </header>
+  <div class="modal-body">
+    <div id="mp-list-view">
+      <div class="settings-row">
+        <p class="muted small-note">支持 Chat Completions、Responses 与 Messages 三种协议。</p>
+        <button type="button" class="small" id="mp-open-add">新增模型接入</button>
+      </div>
+      <div id="model-providers-list"></div>
+      <p class="error" id="mp-list-error" hidden></p>
+      <p class="notice" id="mp-list-notice" hidden></p>
+    </div>
+    <div id="mp-form-view" hidden>
+      <div class="model-form">
+        <label for="mp-name">接入名称</label>
+        <input id="mp-name" type="text" placeholder="例如 OpenAI / Anthropic / 本地中转">
+        <span class="model-routing-label">接入协议</span>
+        <div class="select-menu" id="mp-protocol"></div>
+        <label for="mp-base-url">Base URL</label>
+        <input id="mp-base-url" type="url" placeholder="https://api.openai.com/v1">
+        <label for="mp-api-key">API Key</label>
+        <input id="mp-api-key" type="password" autocomplete="off" placeholder="输入密钥（编辑时留空则保留原密钥）">
+        <label for="mp-model-id">默认模型</label>
+        <div class="model-input-row">
+          <input id="mp-model-id" type="text" placeholder="先一键获取模型或直接输入模型 ID">
+          <div class="select-menu" id="mp-model-options" hidden></div>
+          <button type="button" class="secondary" id="mp-fetch-models">一键获取模型</button>
+          <button type="button" class="secondary" id="mp-test">点击测试</button>
+        </div>
+        <p class="muted" id="mp-fetched-models" hidden></p>
+        <label for="mp-context-window">上下文窗口（tokens）</label>
+        <input id="mp-context-window" type="number" min="1" step="1" aria-describedby="mp-context-window-hint" disabled>
+        <p class="muted" id="mp-context-window-hint">选择或输入模型 ID 后可填写。</p>
+        <p class="error" id="mp-dialog-error" hidden></p>
+        <p class="notice" id="mp-dialog-notice" hidden></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="secondary" id="mp-cancel">返回</button>
+        <button type="button" id="mp-save">保存接入</button>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" popover="manual" hidden></div>
+</body>
+</html>

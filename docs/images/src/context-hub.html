@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>上下文与记忆闭环</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div class="canvas" style="width:1080px;height:460px">
+  <div class="dot-grid"></div>
+
+  <!-- Concentric rings around center memory hub -->
+  <div class="orbit outer" style="top:234px;width:320px;height:320px"></div>
+  <div class="orbit inner" style="top:234px;width:254px;height:254px"></div>
+
+  <svg class="wires" viewBox="0 0 1080 460">
+    <defs>
+      <marker id="arr-indigo" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="#818CF8"/>
+      </marker>
+      <marker id="arr-emerald" viewBox="0 0 10 10" refX="7.5" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M1,1.5 L8.5,5 L1,8.5 z" fill="#34D399"/>
+      </marker>
+    </defs>
+
+    <!-- Left Wing -> Center Hub (converging context) -->
+    <path class="line-indigo" d="M322,118 C372,118 370,210 416,210" marker-end="url(#arr-indigo)"/>
+    <path class="line-indigo" d="M322,234 H416" marker-end="url(#arr-indigo)"/>
+    <path class="line-indigo" d="M322,350 C372,350 370,258 416,258" marker-end="url(#arr-indigo)"/>
+
+    <!-- Center Hub -> Right Wing (radiating intelligence) -->
+    <path class="line-emerald" d="M664,210 C710,210 708,118 756,118" marker-end="url(#arr-emerald)"/>
+    <path class="line-emerald" d="M664,234 H756" marker-end="url(#arr-emerald)"/>
+    <path class="line-emerald" d="M664,258 C710,258 708,350 756,350" marker-end="url(#arr-emerald)"/>
+
+    <!-- Anchor dots -->
+    <circle cx="322" cy="118" r="3.5" fill="#818CF8"/>
+    <circle cx="322" cy="234" r="3.5" fill="#818CF8"/>
+    <circle cx="322" cy="350" r="3.5" fill="#818CF8"/>
+    <circle cx="664" cy="210" r="3.5" fill="#34D399"/>
+    <circle cx="664" cy="234" r="3.5" fill="#34D399"/>
+    <circle cx="664" cy="258" r="3.5" fill="#34D399"/>
+  </svg>
+
+  <!-- Subtle Wing Captions -->
+  <div class="wing-label" style="left:46px;top:38px;color:#818CF8">汇聚自你的真实开发现场 →</div>
+  <div class="wing-label" style="right:46px;top:38px;color:#34D399">反哺下一次跨设备派工 →</div>
+
+  <!-- Center Hub: Memory & Dreaming -->
+  <div class="card center-anchor hub-indigo" style="left:540px;top:234px;width:244px;height:208px;padding:24px 18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px">
+    <div class="icon-box hub-violet">
+      <svg class="ico lg" viewBox="0 0 24 24">
+        <path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>
+      </svg>
+    </div>
+    <div style="text-align:center">
+      <div class="title lg">记忆中枢</div>
+      <div class="sub" style="margin-top:4px;font-size:11.5px;color:#C7D2FE">cross-device-superagent 自动沉淀</div>
+    </div>
+    <div class="chips" style="justify-content:center;flex-wrap:nowrap">
+      <span class="chip indigo">项目摘要</span>
+      <span class="chip indigo">长期记忆</span>
+      <span class="chip amber mono">03:00</span>
+    </div>
+  </div>
+
+  <!-- Left Wing: 3 Inputs -->
+  <div class="card tint-indigo" style="left:46px;top:76px;width:274px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div class="icon-box dev indigo">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M9 13h6M9 17h4"/></svg>
+    </div>
+    <div style="min-width:0">
+      <div class="title">本地项目与规则</div>
+      <div class="sub mono" style="font-size:11px">CLAUDE.md · AGENTS.md · MCP</div>
+    </div>
+  </div>
+
+  <div class="card tint-indigo" style="left:46px;top:192px;width:274px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div style="display:flex;flex-direction:column;gap:4px;flex:none">
+      <div class="logo-tile" style="width:26px;height:26px;border-radius:7px"><img src="logos/claudecode.svg" style="width:17px;height:17px" alt="Claude Code"></div>
+      <div class="logo-tile" style="width:26px;height:26px;border-radius:7px"><img src="logos/codex.svg" style="width:17px;height:17px" alt="Codex"></div>
+    </div>
+    <div style="min-width:0">
+      <div class="title">你直接聊的原生会话</div>
+      <div class="sub">绕过中心 resume 也能回传简报</div>
+    </div>
+  </div>
+
+  <div class="card tint-indigo" style="left:46px;top:308px;width:274px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div class="icon-box dev indigo">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    </div>
+    <div style="min-width:0">
+      <div class="title">主对话与任务进展</div>
+      <div class="sub">中心路由记录与 watcher 验收</div>
+    </div>
+  </div>
+
+  <!-- Right Wing: 3 Outputs -->
+  <div class="card tint-emerald" style="left:758px;top:76px;width:276px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div class="icon-box dev emerald">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    </div>
+    <div style="min-width:0">
+      <div class="title">跨端共享项目摘要</div>
+      <div class="sub">只读提取，不打扰你的设备</div>
+    </div>
+  </div>
+
+  <div class="card tint-emerald" style="left:758px;top:192px;width:276px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div class="icon-box dev emerald">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></svg>
+    </div>
+    <div style="min-width:0">
+      <div class="title">精准续接原会话</div>
+      <div class="sub">直接回到原目录原上下文开干</div>
+    </div>
+  </div>
+
+  <div class="card tint-emerald" style="left:758px;top:308px;width:276px;height:84px;padding:14px 16px;display:flex;align-items:center;gap:12px">
+    <div class="icon-box dev emerald">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 3.5v5h5M12 7.5V12l3 2"/></svg>
+    </div>
+    <div style="min-width:0">
+      <div class="title">可回滚梦境日志</div>
+      <div class="sub">次日开工自带最新上下文</div>
+    </div>
+  </div>
+
+  <!-- Bottom note -->
+  <div style="position:absolute;left:50%;bottom:26px;transform:translateX(-50%);font-size:12.5px;color:#64748B;white-space:nowrap">
+    不替代本地工作流 · 只是把散落在多台设备和终端里的记忆连成一体
+  </div>
+</div>
+</body>
+</html>
