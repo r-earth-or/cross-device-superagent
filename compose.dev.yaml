@@ -1,6 +1,8 @@
 services:
   center:
+    image: ${SUPERAGENT_CENTER_IMAGE:-cross-device-superagent-center:local}
     build:
+      context: .
       args:
         SUPERAGENT_DEV_BUILD: "1"
     environment:

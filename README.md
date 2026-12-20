@@ -59,41 +59,25 @@ cross-device-superagent **不替代**你现有的本地工作流，而是把各�
 - **要接入的边缘设备**：Node.js 24+，并已安装、登录至少一个受支持的助手（`claude` 或 `codex`）。
 - **一个模型 API**：OpenAI Chat Completions / Responses 或 Anthropic Messages 兼容接口。**用于中心的主 Agent 路由、watcher、做梦和项目摘要**，与各设备上 Claude Code / Codex 自己的账号订阅相互独立。
 
-### 6 步跑起来
-
-**1. 启动中心**
+### 1. 启动中心并登录
 
 ```sh
-git clone https://github.com/r-earth-or/cross-device-superagent.git
-cd cross-device-superagent
-docker compose up -d --build
-```
-
-**2. 登录并修改初始密码**
-
-打开 `http://127.0.0.1:8787/`，查看初始密码并按提示完成改密：
-
-```sh
+curl -fsSLO https://raw.githubusercontent.com/r-earth-or/cross-device-superagent/main/compose.yaml
+docker compose up -d
 docker exec superagent-center cat /var/lib/superagent/center/initial-password.txt
 ```
 
-**3. 接入中心模型**
+打开 `http://127.0.0.1:8787/`，用上面打印的初始密码登录并按提示修改密码。
 
-进入「**设置 → 通用 → 模型接入 → 模型接入管理**」，添加你的模型接口，并设置首选与备选模型。
+### 2. 接模型、连设备、装插件
 
-**4. 接入边缘设备**
-
-进入「**设置 → 设备 → 新建设备**」，填写设备名与选项后，二选一即可：
-- 把生成的一次性命令粘贴到目标设备终端运行（Linux / macOS 提供 `sh` 脚本，Windows 提供 PowerShell 脚本）；
-- 或把「交给 Agent」提示词直接发给那台设备上的编程助手。
+- **接入中心模型**：在「**设置 → 通用 → 模型接入 → 模型接入管理**」添加你的模型接口，并设置首选与备选模型。
+- **接入边缘设备**：在「**设置 → 设备 → 新建设备**」填写设备名后，把生成的一次性命令粘贴到目标设备终端运行（支持 Linux / macOS `sh` 与 Windows PowerShell），或把「交给 Agent」提示词直接发给那台设备上的编程助手。
+- **安装执行端插件**：出于安全考虑，Worker 启动时不会自动下载插件。设备上线后，点该设备的「**插件与版本**」，手动安装官方的 **Claude Code** 或 **Codex** 插件。
 
 > 中心默认只监听 `127.0.0.1`。跨设备接入时请放在内网或 Tailscale / WireGuard 等 VPN 中，并先阅读「[安全须知](#安全须知)」。
 
-**5. 安装执行端插件**
-
-出于安全考虑，Worker 启动时**不会自动下载**任何插件。设备上线后，点击该设备的「**插件与版本**」，手动安装官方的 **Claude Code** 或 **Codex** 插件。
-
-**6. 开始发号施令**
+### 3. 开始发号施令
 
 在对话框里直接说人话：
 

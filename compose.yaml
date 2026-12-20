@@ -2,11 +2,7 @@ name: superagent
 
 services:
   center:
-    image: ${SUPERAGENT_CENTER_IMAGE:-cross-device-superagent-center:local}
-    build:
-      context: .
-      args:
-        SUPERAGENT_DEV_BUILD: ${SUPERAGENT_DEV_BUILD:-0}
+    image: ${SUPERAGENT_CENTER_IMAGE:-ghcr.io/r-earth-or/cross-device-superagent:latest}
     container_name: superagent-center
     user: "${SUPERAGENT_CENTER_USER:-node}"
     network_mode: host
