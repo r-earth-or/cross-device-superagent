@@ -25,18 +25,18 @@ jobs:
         shell: bash
     steps:
       - name: Checkout superagent-core
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: superagent-core
 
       - name: Checkout claude-code-worker-context
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: r-earth-or/claude-code-worker-context
           path: claude-code-worker-context
 
       - name: Checkout codex-worker-context
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: r-earth-or/codex-worker-context
           path: codex-worker-context
@@ -71,7 +71,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v3
 
