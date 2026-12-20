@@ -63,8 +63,8 @@ cross-device-superagent **不替代**你现有的本地工作流，而是把各�
 **1. 启动中心**
 
 ```sh
-git clone https://github.com/r-earth-or/superagent-core.git
-cd superagent-core
+git clone https://github.com/r-earth-or/cross-device-superagent.git
+cd cross-device-superagent
 docker compose up -d --build
 ```
 
@@ -137,14 +137,14 @@ superagent catalog   # 查看在线设备、插件与项目目录
 部分测试会直接加载两个官方插件，请将三个仓库放在同一目录下，先安装并构建两个插件：
 
 ```sh
-git clone https://github.com/r-earth-or/superagent-core.git
+git clone https://github.com/r-earth-or/cross-device-superagent.git
 git clone https://github.com/r-earth-or/claude-code-worker-context.git
 git clone https://github.com/r-earth-or/codex-worker-context.git
 
 (cd claude-code-worker-context && npm ci && npm run build)
 (cd codex-worker-context && npm ci && npm run build)
 
-cd superagent-core
+cd cross-device-superagent
 npm ci
 npm run build:worker   # 生成 dist/release/superagent-worker.mjs（自更新测试需要）
 npm test               # 构建并运行全部测试

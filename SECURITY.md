@@ -13,7 +13,7 @@
 
 Please report security vulnerabilities **privately** using GitHub Private Vulnerability Reporting:
 
-1. Open the **Security** tab of `r-earth-or/superagent-core`.
+1. Open the **Security** tab of `r-earth-or/cross-device-superagent`.
 2. Select **Report a vulnerability**.
 3. Include a clear description, affected component/version, reproduction steps or proof of concept, and potential impact.
 

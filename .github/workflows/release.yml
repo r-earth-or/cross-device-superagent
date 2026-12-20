@@ -90,7 +90,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/superagent-core
+          images: ghcr.io/${{ github.repository_owner }}/cross-device-superagent
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -111,7 +111,7 @@ jobs:
       - name: Attest image build provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/superagent-core
+          subject-name: ghcr.io/${{ github.repository_owner }}/cross-device-superagent
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
 
