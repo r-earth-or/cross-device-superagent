@@ -4,6 +4,7 @@
 
 **在这里发一句话，让散落在你每台设备上的 Claude Code 和 Codex 现场干活。**  
 名字暂时还没想好，先用cds吧~
+
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-339933.svg)](https://nodejs.org/)
 [![Harness](https://img.shields.io/badge/harness-Claude%20Code%20%7C%20Codex-8957e5.svg)](#平台与状态)
