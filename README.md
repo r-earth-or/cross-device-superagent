@@ -55,10 +55,10 @@ cross-device-superagent **不替代**你现有的本地工作流，而是把各�
 
 ### 前置条件
 
-- **推荐**：将所有设备置于同一局域网或虚拟局域网中（如 Tailscale、WireGuard 等）。
+- （**推荐**）：将所有设备置于同一局域网或虚拟局域网中（如 Tailscale、WireGuard 等）。
 - **一台运行中心的机器**：安装 Docker（`compose.yaml` 默认 `network_mode: host`，Linux 开箱即用；macOS / Windows 的 Docker Desktop 需开启 Host Networking 或改用端口映射）。
 - **要接入的边缘设备**：Node.js 24+，并已安装、登录至少一个受支持的助手（`claude`、`codex` 或 `agy`）。
-- **一个模型 API**：OpenAI Chat Completions / Responses 或 Anthropic Messages 兼容接口。**用于中心的主 Agent 路由、watcher、做梦和项目摘要**，与各设备上 Claude Code / Codex / Antigravity CLI 自己的账号订阅相互独立。
+- **一个模型 API**：OpenAI Chat Completions / Responses 或 Anthropic Messages 兼容接口。**用于中心的主 Agent 路由、watcher、做梦和项目摘要**，与各设备上 Claude Code / Codex / Antigravity CLI 自己的账号订阅相互独立。（本系统使用pi agent作为内核，因此你可以使用pi支持的订阅，通过环境变量自动接入）
 
 ### 1. 启动中心并登录
 
