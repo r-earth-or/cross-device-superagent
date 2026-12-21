@@ -34,6 +34,12 @@ export const OFFICIAL_PLUGINS: readonly OfficialPlugin[] = Object.freeze([
     repository: "https://github.com/r-earth-or/codex-worker-context",
     binary: "codex",
   },
+  {
+    id: "agy",
+    package: "@cross-device-superagent/agy-worker-context",
+    repository: "https://github.com/r-earth-or/agy-worker-context",
+    binary: "agy",
+  },
 ]);
 
 export function officialById(id: string): OfficialPlugin | undefined {

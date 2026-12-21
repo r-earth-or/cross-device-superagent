@@ -3,7 +3,10 @@
    is only a target hint); a reply on a question card goes straight to the
    task's watcher via POST /console/messages with a questionId. */
 
-import { formatTime, lastSequence, mergeHistory, messageBody, senderLabel, shortId } from "./core.js";
+import {
+  formatQuestionAnswer, formatTime, isSendShortcut, lastSequence, mergeHistory, messageBody, senderLabel, shortId,
+  visibleQuestions,
+} from "./core.js";
 import { $, ApiError, h, showText } from "./dom.js";
 import { chip, errorText, toast } from "./feedback.js";
 import { fetchHistory, fetchOverview, postInterruptAgent, postMessage } from "./api.js";
@@ -52,6 +55,16 @@ function activeActivity(): ActiveActivity | null {
         taskId: task.taskId,
       };
     }
+  }
+  const pendingReply = (state.overview?.questions ?? []).find(
+    question => question.replyPending || answeredQuestionIds.has(question.id),
+  );
+  if (pendingReply) {
+    return {
+      label: "处理中",
+      detail: `答复处理中：${taskTitle(pendingReply.taskId)}`,
+      taskId: pendingReply.taskId,
+    };
   }
   return null;
 }
@@ -115,6 +128,10 @@ export function renderThinking(): void {
 export async function loadOverview(): Promise<void> {
   try {
     state.overview = await fetchOverview();
+    const activeIds = new Set(state.overview.questions.map(question => question.id));
+    for (const id of answeredQuestionIds) {
+      if (!activeIds.has(id)) answeredQuestionIds.delete(id);
+    }
     state.sendingMessage = false;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) return;
@@ -134,7 +151,7 @@ export async function loadOverview(): Promise<void> {
 function renderAgentState(): void {
   renderThinking();
   if (!state.overview?.agent) return;
-  const questions = state.overview.questions.length;
+  const questions = visibleQuestions(state.overview.questions, answeredQuestionIds).length;
   const count = $("question-count");
   count.textContent = String(questions);
   count.hidden = questions === 0;
@@ -330,68 +347,184 @@ interface Card {
   status: HTMLElement;
   button: HTMLButtonElement;
   textarea: HTMLTextAreaElement;
+  optionButtons: HTMLButtonElement[];
+  optionsKey: string;
 }
 
 const questionCards = new Map<string, Card>();
+/** Question IDs already answered in this tab, hidden immediately until overview catches up. */
+const answeredQuestionIds = new Set<string>();
+
+function questionOptionsKey(question: Question): string {
+  return JSON.stringify({ o: question.options ?? null, m: Boolean(question.multiSelect) });
+}
 
 function questionCard(question: Question): Card {
-  const textarea = h("textarea", { rows: 2, placeholder: "输入答复…", "aria-label": "答复" });
+  const options = question.options ?? [];
+  const hasOptions = options.length > 0;
+  const multi = hasOptions && question.multiSelect === true;
+  const detailed = hasOptions && options.some(option => Boolean(option.description) || option.label.length > 24);
+  const placeholder = multi
+    ? "补充说明，或直接输入自定义答复…"
+    : hasOptions
+      ? "或输入其他答复 / 补充说明…"
+      : "输入答复…";
+  const textarea = h("textarea", { rows: 2, placeholder, "aria-label": "答复" });
   const error = h("p", { class: "error", hidden: true });
   const button = h("button", { type: "submit", text: "答复" });
   const status = h("span", { class: "muted" });
   const form = h("form", { class: "composer compact" }, textarea, button);
+  const optionButtons: HTMLButtonElement[] = [];
+  const selectedLabels = new Set<string>();
+  let currentReplyPending = question.replyPending;
+  let sending = false;
   let requestId: string | null = null;
   let lastText = "";
+
+  const setControlsDisabled = (disabled: boolean): void => {
+    textarea.disabled = disabled;
+    button.disabled = disabled;
+    for (const optionBtn of optionButtons) optionBtn.disabled = disabled;
+  };
+
+  const syncMultiSelectUi = (): void => {
+    if (!multi) return;
+    button.textContent = selectedLabels.size ? `答复 (${selectedLabels.size})` : "答复";
+  };
+
+  const submitAnswer = async (text: string): Promise<void> => {
+    if (sending || !text.trim()) return;
+    // The requestId survives a network failure so the retried answer is
+    // deduplicated server-side; a server answer or a text change resets it.
+    if (!requestId || text !== lastText) requestId = crypto.randomUUID();
+    lastText = text;
+    sending = true;
+    setControlsDisabled(true);
+    showText(error, "");
+    let submitted = false;
+    try {
+      await postMessage(messageBody({ requestId, text, target: question.taskId, questionId: question.id }));
+      submitted = true;
+      answeredQuestionIds.add(question.id);
+      textarea.value = "";
+      selectedLabels.clear();
+      syncMultiSelectUi();
+      requestId = null;
+      renderQuestions();
+      renderAgentState();
+      renderThinking();
+      toast("答复已发送");
+      invalidate("overview", "history", "tasks", "drawer");
+    } catch (failure) {
+      if (!(failure instanceof ApiError) || failure.status !== 0) requestId = null;
+      showText(error, errorText(failure));
+      if (failure instanceof ApiError && failure.status === 409) {
+        invalidate("overview", "history", "tasks", "drawer");
+      }
+    } finally {
+      sending = false;
+      if (!submitted) setControlsDisabled(currentReplyPending);
+    }
+  };
+
+  let optionsNode: HTMLElement | null = null;
+  if (hasOptions) {
+    const cls = `question-options${detailed ? " is-detailed" : ""}${multi ? " is-multi" : ""}`;
+    optionsNode = h("div", { class: cls, role: "group", "aria-label": "可选答复" });
+    options.forEach((option, index) => {
+      const mark = h("span", { class: "question-option-mark", "aria-hidden": "true", text: multi ? "" : String(index + 1) });
+      const label = h("span", { class: "question-option-label", text: option.label });
+      const body = h("span", { class: "question-option-body" }, label,
+        option.description ? h("span", { class: "question-option-desc", text: option.description }) : null);
+      const optionBtn = h("button", {
+        type: "button",
+        class: "question-option",
+        ...(multi ? { "aria-pressed": "false" } : {}),
+      }, mark, body);
+      optionBtn.addEventListener("click", () => {
+        if (multi) {
+          if (selectedLabels.has(option.label)) {
+            selectedLabels.delete(option.label);
+            optionBtn.classList.remove("is-selected");
+            optionBtn.setAttribute("aria-pressed", "false");
+          } else {
+            selectedLabels.add(option.label);
+            optionBtn.classList.add("is-selected");
+            optionBtn.setAttribute("aria-pressed", "true");
+          }
+          syncMultiSelectUi();
+          return;
+        }
+        void submitAnswer(formatQuestionAnswer([option.label], textarea.value));
+      });
+      optionButtons.push(optionBtn);
+      optionsNode!.append(optionBtn);
+    });
+  }
+
+  textarea.addEventListener("keydown", event => {
+    let shortcut: "enter" | "ctrl-enter" = "ctrl-enter";
+    try {
+      if (localStorage.getItem("superagent.sendShortcut") === "enter") shortcut = "enter";
+    } catch { /* Storage is optional. */ }
+    if (isSendShortcut(event, shortcut)) {
+      event.preventDefault();
+      if (!event.repeat) form.requestSubmit();
+    }
+  });
+
   form.addEventListener("submit", event => {
     event.preventDefault();
-    void (async () => {
-      const text = textarea.value;
-      if (!text.trim()) return;
-      // The requestId survives a network failure so the retried answer is
-      // deduplicated server-side; a server answer or a text change resets it.
-      if (!requestId || text !== lastText) requestId = crypto.randomUUID();
-      lastText = text;
-      button.disabled = true;
-      showText(error, "");
-      try {
-        await postMessage(messageBody({ requestId, text, target: question.taskId, questionId: question.id }));
-        textarea.value = "";
-        requestId = null;
-        toast("答复已发送");
-        invalidate("overview", "history", "tasks", "drawer");
-      } catch (failure) {
-        if (!(failure instanceof ApiError) || failure.status !== 0) requestId = null;
-        showText(error, errorText(failure));
-      } finally {
-        button.disabled = false;
-      }
-    })();
+    const text = multi
+      ? formatQuestionAnswer(options.filter(option => selectedLabels.has(option.label)).map(option => option.label), textarea.value)
+      : textarea.value;
+    void submitAnswer(text);
   });
+
   const node = h("article", { class: "question-card" },
     h("header", { class: "message-meta" },
       chip("待答问题", "tone-warn"),
+      multi ? chip("可多选", "tone-muted") : null,
       h("button", { type: "button", class: "link task-link", text: taskTitle(question.taskId),
         onClick: () => openTaskDetail(question.taskId) }),
       status),
     h("p", { class: "message-text", text: question.text }),
+    optionsNode,
     form, error);
-  return { node, status, button, textarea };
+  const card: Card = {
+    node, status, button, textarea, optionButtons,
+    optionsKey: questionOptionsKey(question),
+  };
+  Object.defineProperty(card, "_syncPending", {
+    value: (replyPending: boolean) => {
+      currentReplyPending = replyPending;
+      if (!sending) setControlsDisabled(replyPending);
+    },
+  });
+  return card;
 }
 
 export function renderQuestions(): void {
   const container = $("question-cards");
-  const questions = state.overview?.questions ?? [];
+  const questions = visibleQuestions(state.overview?.questions ?? [], answeredQuestionIds);
   const live = new Set(questions.map(question => question.id));
   for (const id of questionCards.keys()) if (!live.has(id)) questionCards.delete(id);
   const nodes = questions.map(question => {
+    const key = questionOptionsKey(question);
     let card = questionCards.get(question.id);
-    if (!card) {
+    if (!card || card.optionsKey !== key) {
       card = questionCard(question);
       questionCards.set(question.id, card);
     }
     card.status.textContent = question.replyPending ? "答复处理中…" : "";
-    card.textarea.disabled = question.replyPending;
-    card.button.disabled = question.replyPending;
+    const syncPending = (card as Card & { _syncPending?: (replyPending: boolean) => void })._syncPending;
+    if (syncPending) {
+      syncPending(question.replyPending);
+    } else {
+      card.textarea.disabled = question.replyPending;
+      card.button.disabled = question.replyPending;
+      for (const optionBtn of card.optionButtons) optionBtn.disabled = question.replyPending;
+    }
     return card.node;
   });
   container.replaceChildren(...nodes);

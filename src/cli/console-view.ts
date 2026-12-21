@@ -228,7 +228,15 @@ export class ConsoleView {
 
   private questionLines(width: number): string[] {
     const question = this.snapshot?.questions.find(entry => entry.id === this.replyId);
-    return wrapConsoleText(question?.text ?? "待答已变化，按 Esc 返回普通输入。", width);
+    if (!question) return wrapConsoleText("待答已变化，按 Esc 返回普通输入。", width);
+    const lines = [question.text];
+    if (question.options?.length) {
+      lines.push(question.multiSelect ? "可多选（输入选项文本或编号答复）：" : "可选项：");
+      for (const [index, option] of question.options.entries()) {
+        lines.push(`${index + 1}. ${option.label}${option.description ? ` — ${option.description}` : ""}`);
+      }
+    }
+    return wrapConsoleText(lines.join("\n"), width);
   }
 
   private taskIsExpanded(task: Task): boolean {

@@ -12,8 +12,8 @@ import { startCenter } from "../dist/center/index.js";
 import { CONSOLE_SUBPROTOCOL } from "../dist/center/console-events.js";
 import {
   arrangeTasks, backoffDelay, buildTimeline, cleanSessionTitle, describeError, excerptProgress,
-  folderBaseName, friendlyPluginName, isSendShortcut, lastSequence, mergeHistory, messageBody, parseResourceUrl, parseSessionTurns,
-  sessionChip, taskListQuery,
+  folderBaseName, formatQuestionAnswer, friendlyPluginName, isSendShortcut, lastSequence, mergeHistory, messageBody,
+  parseResourceUrl, parseSessionTurns, sessionChip, taskListQuery, visibleQuestions,
 } from "../dist/web-static/core.js";
 
 // The browser client is TypeScript compiled by tsc into dist/web-static;
@@ -57,6 +57,27 @@ test("workbench helpers: history merge dedupes by sequence across overlapping pa
   assert.equal(lastSequence([]), 0);
   // A re-fetched entry replaces the earlier copy instead of duplicating it.
   assert.equal(mergeHistory(merged, [message(2, "edited")]).find(item => item.sequence === 2).text, "edited");
+});
+
+test("workbench helpers: visibleQuestions hides replyPending and dismissed questions", () => {
+  const questions = [
+    { id: "q1", taskId: "t1", text: "first", replyPending: false },
+    { id: "q2", taskId: "t1", text: "second", replyPending: true },
+    { id: "q3", taskId: "t2", text: "third", replyPending: false },
+    { id: "q4", taskId: "t2", text: "fourth", replyPending: false },
+  ];
+  assert.deepEqual(visibleQuestions(questions).map(q => q.id), ["q1", "q3", "q4"]);
+  assert.deepEqual(visibleQuestions(questions, new Set(["q3"])).map(q => q.id), ["q1", "q4"]);
+  assert.deepEqual(visibleQuestions([], new Set(["q1"])), []);
+});
+
+test("workbench helpers: formatQuestionAnswer combines options and custom notes", () => {
+  assert.equal(formatQuestionAnswer(["postgres"], ""), "postgres");
+  assert.equal(formatQuestionAnswer(["postgres"], "  需要开启连接池  "), "postgres\n需要开启连接池");
+  assert.equal(formatQuestionAnswer(["A", "B"], ""), "A, B");
+  assert.equal(formatQuestionAnswer(["A", "B"], "优先做 A"), "A, B\n优先做 A");
+  assert.equal(formatQuestionAnswer([], "  自定义答案  "), "自定义答案");
+  assert.equal(formatQuestionAnswer(["  ", ""], "   "), "");
 });
 
 test("workbench helpers: task arrangement, queries, bodies, timeline, errors", () => {

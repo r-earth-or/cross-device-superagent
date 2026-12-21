@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { nameSchema, pluginAppearanceSchema, type PluginAppearance, type PluginSource, type WorkBrief } from "../protocol/index.js";
+import { INDEX_READ_CAPABILITY, QUOTA_CAPABILITY, type PluginQuotaEntry } from "../protocol/worker-ws.js";
 import { errorMessage } from "../shared/diagnostics.js";
 import type { SessionContextProvider } from "./context-sessions.js";
 import type { LocalWorkerConfig } from "./config.js";
@@ -32,11 +33,14 @@ export interface WorkerPlugin {
   id: string;
   /** Harness name declared in the registration. */
   harness: string;
+  /** Human-readable display label reported by the plugin. */
+  label?: string;
   model?: string;
   capabilities: string[];
   /** Accent color and icon the console shows for this harness. */
   appearance?: PluginAppearance;
   sessions: SessionContextProvider;
+  quota?(): Promise<PluginQuotaEntry[]>;
   discoverWorkspaces(): Promise<string[]>;
   /**
    * Start a new native session or continue `harnessSessionRef`. The plugin
@@ -131,7 +135,7 @@ function envKey(id: string): string {
 }
 
 /** Per-plugin executable and model: the historic variables for the official plugins, a generic pair for any other. */
-function pluginSettings(config: LocalWorkerConfig, id: string): { command?: string; model?: string } {
+export function pluginSettings(config: LocalWorkerConfig, id: string): { command?: string; model?: string } {
   if (id === CLAUDE_PLUGIN_ID) return { command: config.claudeBin, model: config.claudeModel };
   if (id === CODEX_PLUGIN_ID) return { command: config.codexBin, model: config.codexModel };
   const key = envKey(id);
@@ -160,6 +164,9 @@ function validatePlugin(value: unknown, manifest: PluginManifest): WorkerPlugin 
   if (!plugin || typeof plugin !== "object") fail("createWorkerPlugin returned nothing");
   if (plugin!.id !== manifest.id) fail(`reports id ${String(plugin!.id)}, its manifest says ${manifest.id}`);
   if (typeof plugin!.harness !== "string" || !nameSchema.safeParse(plugin!.harness).success) fail("has an invalid harness name");
+  if (plugin!.label !== undefined && (typeof plugin!.label !== "string" || !plugin!.label.trim() || plugin!.label.length > 64)) {
+    fail("has an invalid label");
+  }
   if (!Array.isArray(plugin!.capabilities) || plugin!.capabilities.length > 32 ||
       plugin!.capabilities.some(name => typeof name !== "string" || !nameSchema.safeParse(name).success)) {
     fail("has invalid capabilities");
@@ -171,6 +178,14 @@ function validatePlugin(value: unknown, manifest: PluginManifest): WorkerPlugin 
   if (!sessions || !isFunction(sessions.list) || !isFunction(sessions.read)) fail("has no session provider");
   if (!isFunction(plugin!.discoverWorkspaces) || !isFunction(plugin!.run) || !isFunction(plugin!.attach)) {
     fail("is missing discoverWorkspaces, run or attach");
+  }
+  if (plugin!.quota !== undefined && !isFunction(plugin!.quota)) fail("has an invalid quota");
+  if (plugin!.capabilities!.includes(QUOTA_CAPABILITY) && !isFunction(plugin!.quota)) {
+    fail("declares quota capability without a quota() method");
+  }
+  if (plugin!.capabilities!.includes(INDEX_READ_CAPABILITY) &&
+      (!isFunction(sessions!.outline) || !isFunction(sessions!.projectDocs))) {
+    fail("declares index_read capability without outline/projectDocs");
   }
   if (plugin!.reattach !== undefined && !isFunction(plugin!.reattach)) fail("has an invalid reattach");
   if (plugin!.close !== undefined && !isFunction(plugin!.close)) fail("has an invalid close");

@@ -60,4 +60,27 @@ export class WorkerStore {
   touchWorker(workerId: string): void {
     this.db.prepare("UPDATE workers SET last_seen_at = ? WHERE worker_id = ?").run(now(), workerId);
   }
+
+  deleteWorker(workerId: string): boolean {
+    const existing = this.db.prepare("SELECT 1 FROM workers WHERE worker_id = ?").get(workerId);
+    const metaKeys = [
+      `worker.token.${workerId}`,
+      `worker.options.${workerId}`,
+      `worker.runtime.${workerId}`,
+      `device.update.settings.${workerId}`,
+      `device.update.check.${workerId}`,
+      `device.sessionSync.settings.${workerId}`,
+      `device.sessionSync.last.${workerId}`,
+    ];
+    this.db.prepare("DELETE FROM workers WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM device_settings WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM plugin_overrides WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM project_aliases WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM project_summaries WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM session_sync WHERE worker_id = ?").run(workerId);
+    this.db.prepare("DELETE FROM session_index WHERE worker_id = ?").run(workerId);
+    const delMeta = this.db.prepare("DELETE FROM meta WHERE key = ?");
+    for (const key of metaKeys) delMeta.run(key);
+    return Boolean(existing);
+  }
 }

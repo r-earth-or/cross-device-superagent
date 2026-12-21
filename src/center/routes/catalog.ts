@@ -1,14 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { WorkerUpdates } from "../worker-updates.js";
 import {
-  catalogSessionAppendSchema, catalogSessionGoalQuerySchema, catalogSessionReadQuerySchema, catalogSessionsQuerySchema,
+  catalogQuotaQuerySchema, catalogSessionAppendSchema, catalogSessionGoalQuerySchema, catalogSessionReadQuerySchema, catalogSessionsQuerySchema,
 } from "../../protocol/console.js";
 import { z } from "zod";
 import { PLUGIN_REGISTRY_CHOICES, nameSchema, uuidSchema } from "../../protocol/index.js";
 import { parseNpmSpec } from "../../shared/npm-spec.js";
 import { DEV_BUILD } from "../../shared/build-mode.js";
 import { errorMessage } from "../../shared/diagnostics.js";
-import { INDEX_READ_CAPABILITY, SESSION_APPEND_CAPABILITY, type PluginCommand, type PluginResultBody, type ContextQuery, type ContextResultBody, type SessionListResult } from "../../protocol/worker-ws.js";
+import { INDEX_READ_CAPABILITY, QUOTA_CAPABILITY, SESSION_APPEND_CAPABILITY, SESSION_GOAL_CAPABILITY, type PluginCommand, type PluginResultBody, type ContextQuery, type ContextResultBody, type SessionListResult } from "../../protocol/worker-ws.js";
 import type { CenterStore } from "../store.js";
 import { ContextQueryError } from "../worker-ws.js";
 import { decodeSegment, json, readBody } from "../http-helpers.js";
@@ -55,7 +55,14 @@ export interface CatalogRouteContext {
   /** Persisted session lists; browsing a workspace also syncs it. */
   sessionIndex?: SessionIndex;
   sessionSync?: SessionSync;
+  /** True for workers configured statically via environment variables. */
+  isStaticWorker?(workerId: string): boolean;
 }
+
+const LEGACY_PACKAGE_ALIASES: Readonly<Record<string, string>> = {
+  "@cross-device/claude-code-worker-context": "@cross-device-superagent/claude-code-worker-context",
+  "@cross-device/codex-worker-context": "@cross-device-superagent/codex-worker-context",
+};
 
 const installPluginSchema = z.strictObject({
   spec: z.string().min(1).max(512),
@@ -85,6 +92,7 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
   }
   const body = await readBody(req);
   let command: PluginCommand;
+  let uninstallBeforeInstall: string | null = null;
   if (action === "install") {
     const parsed = installPluginSchema.safeParse(body);
     if (!parsed.success) {
@@ -110,7 +118,9 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
         json(res, 400, { error: `plugin ${pluginId} is a local plugin and cannot be updated from a registry` });
         return;
       }
-      command = { action: "install", package: plugin.source.package };
+      const aliased = LEGACY_PACKAGE_ALIASES[plugin.source.package];
+      if (aliased) uninstallBeforeInstall = pluginId;
+      command = { action: "install", package: aliased ?? plugin.source.package };
     } else {
       command = { action: "uninstall", pluginId };
     }
@@ -120,6 +130,13 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
     return;
   }
   try {
+    if (uninstallBeforeInstall) {
+      const removed = await ctx.managePlugin(workerId, { action: "uninstall", pluginId: uninstallBeforeInstall });
+      if (!removed.ok) {
+        json(res, 422, { error: removed.error });
+        return;
+      }
+    }
     const result = await ctx.managePlugin(workerId, command);
     if (!result.ok) {
       json(res, 422, { error: result.error });
@@ -220,6 +237,7 @@ export async function handleCatalogRoute(
             ...(lastSync && { lastSyncAt: lastSync.at, trigger: lastSync.trigger }),
           } }),
           ...(ctx.workerUpdates && { update: ctx.workerUpdates.state(device.workerId) }),
+          removable: !ctx.isStaticWorker?.(device.workerId),
         };
       }),
     } : catalog);
@@ -287,6 +305,9 @@ export async function handleCatalogRoute(
     json(res, 200, { workerId, pluginId, disabled: disabling });
     return true;
   }
+  if (method === "GET" && segments.length === 3 && segments[1] === "catalog" && segments[2] === "quota") {
+    return handleQuotaRoute(ctx, res, url);
+  }
   if (method === "GET" && segments[1] === "catalog" && segments[2] === "sessions" &&
       (segments.length === 3 || segments.length === 4 || (segments.length === 5 && ["goal", "status"].includes(segments[4])))) {
     return handleSessionsRoute(ctx, res, segments, url);
@@ -353,15 +374,48 @@ function declaresWorkspace(store: CenterStore, workerId: string, workspace: stri
     plugin.contexts?.some(context => context.readable && context.path === workspace));
 }
 
-function goalPluginForWorkspace(store: CenterStore, workerId: string, workspace: string): string | null {
+function goalPluginForWorkspace(store: CenterStore, workerId: string, workspace: string, requestedPluginId?: string): string | null {
   const worker = store.getWorker(workerId);
   const candidates = worker?.plugins.filter(plugin =>
     plugin.capabilities.includes("context") &&
     plugin.capabilities.includes(INDEX_READ_CAPABILITY) &&
     !store.isPluginDisabled(workerId, plugin.id) &&
     plugin.contexts?.some(context => context.readable && context.path === workspace)) ?? [];
-  const preferred = candidates.find(plugin => plugin.id !== "claude-code") ?? candidates[0];
+  if (requestedPluginId) {
+    return candidates.find(plugin => plugin.id === requestedPluginId)?.id ?? null;
+  }
+  const preferred = candidates.find(plugin => plugin.capabilities.includes(SESSION_GOAL_CAPABILITY))
+    ?? candidates.find(plugin => plugin.id === "codex");
   return preferred?.id ?? null;
+}
+
+async function handleQuotaRoute(ctx: CatalogRouteContext, res: ServerResponse, url: URL): Promise<true> {
+  const raw = Object.fromEntries(url.searchParams.entries());
+  const parsed = catalogQuotaQuerySchema.safeParse(raw);
+  if (!parsed.success) {
+    json(res, 400, { error: "invalid quota query" });
+    return true;
+  }
+  const { workerId, pluginId } = parsed.data;
+  const worker = ctx.store.getWorker(workerId);
+  if (!worker) {
+    json(res, 404, { error: `unknown worker ${workerId}` });
+    return true;
+  }
+  const plugin = worker.plugins.find(entry => entry.id === pluginId);
+  if (!plugin || ctx.store.isPluginDisabled(workerId, pluginId)) {
+    json(res, 404, { error: `plugin ${pluginId} is not available on worker ${workerId}` });
+    return true;
+  }
+  if (!plugin.capabilities.includes(QUOTA_CAPABILITY)) {
+    json(res, 409, { error: `plugin ${pluginId} does not support quota queries` });
+    return true;
+  }
+  const outcome = await askWorker(ctx, workerId, { kind: "read_quota", pluginId });
+  if (!outcome.ok) json(res, outcome.status, { error: outcome.error });
+  else if ("quotas" in outcome.body) json(res, 200, { workerId, pluginId, quotas: outcome.body.quotas });
+  else json(res, 502, { error: "worker returned an unexpected context result" });
+  return true;
 }
 
 /** Ask a worker; map transport failures and worker `{error}` bodies to HTTP. */
@@ -479,8 +533,8 @@ async function handleSessionsRoute(
       json(res, 400, { error: "invalid session goal query" });
       return true;
     }
-    const { workerId, workspace } = parsed.data;
-    const goalPluginId = goalPluginForWorkspace(ctx.store, workerId, workspace);
+    const { workerId, workspace, pluginId } = parsed.data;
+    const goalPluginId = goalPluginForWorkspace(ctx.store, workerId, workspace, pluginId);
     if (!goalPluginId) {
       json(res, 404, { error: "Session goal metadata is not available for this workspace" });
       return true;
@@ -496,13 +550,14 @@ async function handleSessionsRoute(
     json(res, 400, { error: "invalid session query" });
     return true;
   }
-  const { workerId, workspace, offset, limit, tail } = parsed.data;
+  const { workerId, workspace, pluginId, offset, limit, tail } = parsed.data;
   if (!declaresWorkspace(ctx.store, workerId, workspace)) {
     json(res, 404, { error: `workspace not declared by worker ${workerId}` });
     return true;
   }
   const outcome = await askWorker(ctx, workerId, {
     kind: "read_session", workspace, sessionId,
+    ...(pluginId !== undefined && { pluginId }),
     ...(offset !== undefined && { offsetBytes: offset }),
     ...(limit !== undefined && { limitBytes: limit }),
     ...(tail === "1" && { tail: true }),

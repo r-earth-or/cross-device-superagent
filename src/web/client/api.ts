@@ -151,6 +151,10 @@ export function postDeviceNote(workerId: string, note: string): Promise<unknown>
   return post(`/console/devices/${encodeURIComponent(workerId)}/note`, { note });
 }
 
+export function postDeleteDevice(workerId: string): Promise<{ workerId: string; deleted: boolean }> {
+  return post(`/console/devices/${encodeURIComponent(workerId)}/delete`, {});
+}
+
 export function fetchDreamStatus(): Promise<DreamStatusResponse> {
   return get<DreamStatusResponse>("/console/dream");
 }

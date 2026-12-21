@@ -51,6 +51,8 @@ export const contextQuerySchema = z.discriminatedUnion("kind", [
   // outline of one session, and the project's description files.
   z.strictObject({ kind: z.literal("session_outline"), workspace: workspacePath, sessionId: uuidSchema, pluginId: pluginIdField }),
   z.strictObject({ kind: z.literal("project_docs"), workspace: workspacePath }),
+  // Live usage limits for a plugin that declares QUOTA_CAPABILITY.
+  z.strictObject({ kind: z.literal("read_quota"), pluginId: nameSchema }),
 ]);
 
 /**
@@ -61,6 +63,10 @@ export const INDEX_READ_CAPABILITY = "index_read";
 export const SESSION_SEARCH_CAPABILITY = "session_search";
 /** A plugin declares this when it can resume a session to append a user message. */
 export const SESSION_APPEND_CAPABILITY = "session_append";
+/** A plugin declares this when its outlines include a native session goal. */
+export const SESSION_GOAL_CAPABILITY = "session_goal";
+/** A plugin declares this when it answers `read_quota`. */
+export const QUOTA_CAPABILITY = "quota";
 export const RUN_ACTIVITY_CAPABILITY = "run_activity";
 export const LEASE_SUPERVISION_CAPABILITY = "lease_supervision";
 // Three watcher checks (5, 10, 15 min) fit inside one lease, with two minutes
@@ -128,9 +134,9 @@ export const sessionListResultSchema = z.strictObject({
 });
 
 /**
- * How to read a session excerpt's positions. "claude-code-jsonl" offsets are
- * byte offsets into the transcript file; "codex-thread-items" offsets count
- * thread items. Either way nextOffsetBytes continues a forward read.
+ * Known built-in source formats retained for compatibility. `sourceFormat`
+ * accepts any valid plugin-declared name; `offsetUnit` explicitly reports
+ * whether `offsetBytes`, `totalBytes` and `nextOffsetBytes` count bytes or items.
  */
 export const SESSION_SOURCE_FORMATS = ["claude-code-jsonl", "codex-thread-items"] as const;
 export const sessionReadResultSchema = z.strictObject({
@@ -142,9 +148,36 @@ export const sessionReadResultSchema = z.strictObject({
   servedBytes: z.number().int().min(0),
   offsetBytes: z.number().int().min(0),
   nextOffsetBytes: z.number().int().min(0),
-  sourceFormat: z.enum(SESSION_SOURCE_FORMATS),
+  sourceFormat: nameSchema,
+  offsetUnit: z.enum(["bytes", "items"]).optional(),
   fetchedAt: z.string().min(1).max(64),
 });
+
+export const pluginQuotaWindowSchema = z.strictObject({
+  usedPercent: z.number().min(0).max(100),
+  remainingPercent: z.number().min(0).max(100).optional(),
+  windowMinutes: z.number().int().positive().nullable(),
+  resetsAt: z.string().min(1).max(64).nullable(),
+});
+export type PluginQuotaWindow = z.infer<typeof pluginQuotaWindowSchema>;
+
+export const pluginQuotaEntrySchema = z.strictObject({
+  limitId: z.string().max(128).nullable(),
+  label: z.string().max(128).nullable().optional(),
+  accountId: z.string().max(128).nullable().optional(),
+  planType: z.string().max(128).nullable().optional(),
+  primary: pluginQuotaWindowSchema.nullable(),
+  secondary: pluginQuotaWindowSchema.nullable(),
+  usageAllowed: z.boolean().nullable().optional(),
+  limitReached: z.string().max(128).nullable().optional(),
+  fetchedAt: z.string().min(1).max(64),
+});
+export type PluginQuotaEntry = z.infer<typeof pluginQuotaEntrySchema>;
+
+export const pluginQuotaResultSchema = z.strictObject({
+  quotas: z.array(pluginQuotaEntrySchema).max(32),
+});
+export type PluginQuotaResult = z.infer<typeof pluginQuotaResultSchema>;
 
 // Periodic session sync: the worker re-discovers its projects and reports one
 // digest per workspace (default every 15 minutes and right after registering).
@@ -211,6 +244,7 @@ export const contextResultBodySchema = z.union([
   sessionReadResultSchema,
   z.strictObject({ outline: sessionOutlineSchema }),
   z.strictObject({ docs: projectDocsSchema }),
+  pluginQuotaResultSchema,
   z.strictObject({ error: z.string().max(2048) }),
 ]);
 

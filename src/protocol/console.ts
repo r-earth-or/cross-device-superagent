@@ -104,6 +104,12 @@ export const consoleHistoryPageSchema = z.object({
   messages: z.array(consoleHistoryMessageSchema), hasMore: z.boolean(), nextBefore: z.number().int().positive().nullable(),
 });
 
+export const questionOptionSchema = z.object({
+  label: z.string().min(1).max(512),
+  description: z.string().min(1).max(1024).optional(),
+});
+export type QuestionOption = z.infer<typeof questionOptionSchema>;
+
 export const consoleOverviewSchema = z.object({
   agent: z.object({
     ready: z.boolean(), busy: z.boolean().optional(),
@@ -135,7 +141,10 @@ export const consoleOverviewSchema = z.object({
     pendingQuestions: z.number().int().nonnegative(),
   }),
   questions: z.array(z.object({
-    id: z.string(), taskId: uuidSchema, text: z.string(), bindingId: uuidSchema.optional(), replyPending: z.boolean(),
+    id: z.string(), taskId: uuidSchema, text: z.string(), bindingId: uuidSchema.optional(),
+    options: z.array(questionOptionSchema).max(16).optional(),
+    multiSelect: z.boolean().optional(),
+    replyPending: z.boolean(),
   })),
 });
 
@@ -174,6 +183,11 @@ export const catalogSessionsQuerySchema = z.strictObject({
 export const catalogSessionGoalQuerySchema = z.strictObject({
   workerId: queryText,
   workspace: workspaceQuery,
+  pluginId: nameSchema.optional(),
+});
+export const catalogQuotaQuerySchema = z.strictObject({
+  workerId: queryText,
+  pluginId: nameSchema,
 });
 export const catalogSessionReadQuerySchema = catalogSessionGoalQuerySchema.extend({
   offset: byteCount.pipe(z.number().int().min(0).max(512 * 1024 * 1024)).optional(),

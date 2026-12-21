@@ -11,7 +11,7 @@ import {
 import { $, ApiError, clear, h, showText } from "./dom.js";
 import { chip, errorText, toast } from "./feedback.js";
 import {
-  fetchCatalog, fetchSessionExcerpt, fetchSessionGoal, fetchSessions, postInstallPlugin, postPluginAction, postPluginRegistry, postUninstallPlugin, postUpdatePlugin,
+  fetchCatalog, fetchSessionExcerpt, fetchSessionGoal, fetchSessions, postDeleteDevice, postInstallPlugin, postPluginAction, postPluginRegistry, postUninstallPlugin, postUpdatePlugin,
   postDeviceNote, postRefreshSummaries, postRenameDevice, postRenameProject,
   postSessionAppend, postSessionSync, postSyncSettings, postWorkerCheck, postWorkerUpdate, postWorkerUpdateSettings,
 } from "./api.js";
@@ -265,7 +265,7 @@ function projectNode(device: CatalogDevice, project: Project): HTMLElement {
 
   const open = browsablePlugins(project).length > 0;
   const marks = h("span", { class: "context-harnesses" },
-    project.plugins.map(plugin => h("span", { class: "context-harness", title: friendlyPluginName(plugin.id), ...accentStyle(plugin) }, pluginMark(plugin))));
+    project.plugins.map(plugin => h("span", { class: "context-harness", title: friendlyPluginName(plugin.id, plugin.harness?.label), ...accentStyle(plugin) }, pluginMark(plugin))));
   const card = h("li", { class: `context${open ? " is-openable" : ""}` },
     h("div", { class: "context-row" },
       open
@@ -316,7 +316,7 @@ async function renameProject(workerId: string, path: string, name: string): Prom
 }
 
 async function togglePlugin(device: CatalogDevice, plugin: CatalogPlugin): Promise<void> {
-  const friendlyName = friendlyPluginName(plugin.id);
+  const friendlyName = friendlyPluginName(plugin.id, plugin.harness?.label);
   try {
     await postPluginAction(device.workerId, plugin.id, plugin.disabled ? "enable" : "disable");
     toast(plugin.disabled ? `已启用 ${friendlyName}` : `已停用 ${friendlyName}`);
@@ -349,7 +349,7 @@ function harnessTags(device: CatalogDevice): HTMLElement | null {
       class: `harness-tag${plugin.disabled ? " is-disabled" : ""}`,
       title: plugin.disabled ? "已停用（在设置中启用）" : plugin.harness?.version ? `版本 ${plugin.harness.version}` : "",
       ...accentStyle(plugin),
-    }, pluginMark(plugin), h("span", { text: friendlyPluginName(plugin.id) }))));
+    }, pluginMark(plugin), h("span", { text: friendlyPluginName(plugin.id, plugin.harness?.label) }))));
 }
 
 function projectList(device: CatalogDevice): HTMLElement {
@@ -676,6 +676,8 @@ function updateNode(device: CatalogDevice): HTMLElement | null {
 
 let settingsDeviceId: string | null = null;
 let pluginsDeviceId: string | null = null;
+let confirmDeleteDeviceId: string | null = null;
+let deletingDeviceId: string | null = null;
 
 function settingsDialog(): HTMLDialogElement {
   return $("device-settings", "dialog");
@@ -686,6 +688,9 @@ function pluginsDialog(): HTMLDialogElement {
 }
 
 function openDeviceSettings(device: CatalogDevice): void {
+  if (settingsDeviceId !== device.workerId && confirmDeleteDeviceId !== device.workerId) {
+    confirmDeleteDeviceId = null;
+  }
   settingsDeviceId = device.workerId;
   renderDeviceSettings();
   const node = settingsDialog();
@@ -695,6 +700,7 @@ function openDeviceSettings(device: CatalogDevice): void {
 
 function closeDeviceSettings(): void {
   settingsDeviceId = null;
+  confirmDeleteDeviceId = null;
   closeDialogAnimated(settingsDialog(), { durationMs: 180 });
 }
 
@@ -716,6 +722,7 @@ function closeDevicePlugins(): void {
 const OFFICIAL_PLUGIN_CATALOG = [
   { id: "claude-code", label: "Claude Code", pkg: "@cross-device-superagent/claude-code-worker-context" },
   { id: "codex", label: "Codex", pkg: "@cross-device-superagent/codex-worker-context" },
+  { id: "agy", label: "Antigravity CLI", pkg: "@cross-device-superagent/agy-worker-context" },
 ] as const;
 
 const REGISTRY_LABELS: Record<PluginRegistrySource, string> = {
@@ -836,7 +843,7 @@ function pluginPanel(device: CatalogDevice): PluginPanel {
   type PendingAction =
     | { kind: "install"; spec: string; label?: string }
     | { kind: "update"; plugin: CatalogPlugin }
-    | { kind: "uninstall"; pluginId: string };
+    | { kind: "uninstall"; pluginId: string; label?: string };
   let pending: PendingAction | null = null;
   let busy = false;
 
@@ -881,7 +888,7 @@ function pluginPanel(device: CatalogDevice): PluginPanel {
       const fromCenter = currentRegistry === "center";
       confirm.textContent = busy ? "正在检查并更新…" : "确认更新";
       warning.replaceChildren(
-        h("strong", { text: `更新 ${friendlyPluginName(plugin.id)}？` }),
+        h("strong", { text: `更新 ${friendlyPluginName(plugin.id, plugin.harness?.label)}？` }),
         h("p", {
           class: "muted small-note",
           text: fromCenter
@@ -891,7 +898,7 @@ function pluginPanel(device: CatalogDevice): PluginPanel {
     } else {
       confirm.textContent = busy ? "正在卸载…" : "确认卸载";
       warning.replaceChildren(
-        h("strong", { text: `卸载 ${friendlyPluginName(pending.pluginId)}？` }),
+        h("strong", { text: `卸载 ${friendlyPluginName(pending.pluginId, pending.label)}？` }),
         h("p", { class: "muted small-note", text: "助手不会再把任务派给它。会话文件和执行记录保留在设备上，之后可以随时在这里重新安装。" }));
     }
   };
@@ -925,17 +932,17 @@ function pluginPanel(device: CatalogDevice): PluginPanel {
       if (action.kind === "install") {
         const result = await postInstallPlugin(workerId, action.spec);
         toast(result.unchanged
-          ? `${friendlyPluginName(result.pluginId)} 已是最新版本`
-          : `已安装 ${friendlyPluginName(result.pluginId)}`);
+          ? `${friendlyPluginName(result.pluginId, action.label)} 已是最新版本`
+          : `已安装 ${friendlyPluginName(result.pluginId, action.label)}`);
         spec.value = "";
       } else if (action.kind === "update") {
         const result = await postUpdatePlugin(workerId, action.plugin.id);
         toast(result.unchanged
-          ? `${friendlyPluginName(result.pluginId)} 已是最新版本`
-          : `已更新 ${friendlyPluginName(result.pluginId)} 至 ${result.source?.version ?? "最新"}`);
+          ? `${friendlyPluginName(result.pluginId, action.plugin.harness?.label)} 已是最新版本`
+          : `已更新 ${friendlyPluginName(result.pluginId, action.plugin.harness?.label)} 至 ${result.source?.version ?? "最新"}`);
       } else {
         await postUninstallPlugin(workerId, action.pluginId);
-        toast(`已卸载 ${friendlyPluginName(action.pluginId)}`);
+        toast(`已卸载 ${friendlyPluginName(action.pluginId, action.label)}`);
       }
       busy = false;
       reset();
@@ -966,7 +973,7 @@ function pluginPanel(device: CatalogDevice): PluginPanel {
     startUninstall(plugin) {
       if (busy) return;
       fail(null);
-      pending = { kind: "uninstall", pluginId: plugin.id };
+      pending = { kind: "uninstall", pluginId: plugin.id, ...(plugin.harness?.label && { label: plugin.harness.label }) };
       render();
       confirm.focus();
     },
@@ -996,14 +1003,14 @@ function renderDevicePlugins(): void {
       pluginRegistryNode(device),
       device.plugins.length
         ? h("div", { class: "settings-plugins" }, device.plugins.map(plugin => {
-          const toggle = h("input", { type: "checkbox", class: "switch", "aria-label": `启用 ${friendlyPluginName(plugin.id)}` });
+          const toggle = h("input", { type: "checkbox", class: "switch", "aria-label": `启用 ${friendlyPluginName(plugin.id, plugin.harness?.label)}` });
           toggle.checked = !plugin.disabled;
           toggle.addEventListener("change", () => void togglePlugin(device, plugin));
           const removable = Boolean(plugin.source && plugin.source.kind !== "local");
           const updatable = Boolean(plugin.source && plugin.source.kind !== "local" && plugin.source.package);
           return h("div", { class: "settings-plugin-row" },
             h("label", { class: "sync-auto settings-plugin", ...accentStyle(plugin) }, toggle, pluginMark(plugin),
-              h("span", { text: friendlyPluginName(plugin.id) }),
+              h("span", { text: friendlyPluginName(plugin.id, plugin.harness?.label) }),
               sourceBadge(plugin),
               plugin.source?.version ? h("span", { class: "muted small-note", text: plugin.source.version })
                 : plugin.harness?.version ? h("span", { class: "muted small-note", text: plugin.harness.version }) : null),
@@ -1041,13 +1048,109 @@ function renderDevicePlugins(): void {
       updateNode(device) ?? h("p", { class: "muted small-note", text: "版本信息不可用。" })));
 }
 
+function copyCommand(command: string): void {
+  if (navigator.clipboard?.writeText) {
+    void navigator.clipboard.writeText(command).then(
+      () => toast("已复制启动命令"),
+      () => toast("复制失败，请手动复制"),
+    );
+  } else {
+    toast("请手动复制命令");
+  }
+}
+
+function reconnectHintNode(device: CatalogDevice): HTMLElement | null {
+  if (device.online) return null;
+  const platform = device.update?.current?.platform;
+  const commands: Array<{ label: string; cmd: string; note?: string }> =
+    platform === "win32"
+      ? [{ label: "Windows（PowerShell）", cmd: "Start-ScheduledTask -TaskName SuperagentWorker", note: "日志位于 $HOME\\.superagent-worker\\worker.log" }]
+      : platform === "darwin"
+        ? [{ label: "macOS", cmd: "launchctl kickstart -k gui/$(id -u)/com.superagent.worker" }]
+        : platform === "linux"
+          ? [{ label: "Linux", cmd: "systemctl --user restart superagent-worker.service" }]
+          : [
+            { label: "Windows（PowerShell）", cmd: "Start-ScheduledTask -TaskName SuperagentWorker", note: "日志位于 $HOME\\.superagent-worker\\worker.log" },
+            { label: "macOS / Linux", cmd: "systemctl --user restart superagent-worker.service" },
+          ];
+  return h("section", { class: "settings-group" },
+    h("h3", { text: "重新上线" }),
+    h("p", { class: "muted small-note", text: "设备当前离线。在对应设备上执行下面命令可重新启动 Worker：" }),
+    commands.map(item => h("div", { class: "device-sync" },
+      h("span", { class: "muted small-note", text: item.label }),
+      h("div", { class: "device-sync-row" },
+        h("code", { class: "path", text: item.cmd }),
+        h("button", { type: "button", class: "secondary small", text: "复制", onClick: () => copyCommand(item.cmd) })),
+      item.note ? h("p", { class: "muted small-note", text: item.note }) : null)));
+}
+
+function deleteDeviceNode(device: CatalogDevice): HTMLElement {
+  if (device.removable === false) {
+    return h("section", { class: "settings-group" },
+      h("h3", { text: "删除设备" }),
+      h("p", { class: "muted small-note", text: "该设备由中心环境变量静态配置，无法从工作台删除。" }));
+  }
+  const confirming = confirmDeleteDeviceId === device.workerId;
+  const busy = deletingDeviceId === device.workerId;
+  const label = device.displayName || device.hostname;
+  return h("section", { class: "settings-group" },
+    h("h3", { text: "删除设备" }),
+    confirming
+      ? h("div", { class: "plugin-confirm" },
+        h("strong", { text: `确认删除「${label}」？` }),
+        h("p", {
+          class: "muted small-note",
+          text: "将吊销该设备凭据并移除配置与会话索引，历史任务记录保留。若需重新接入，请重新添加设备。",
+        }),
+        h("div", { class: "plugin-confirm-actions" },
+          h("button", {
+            type: "button", class: "danger small is-confirming",
+            text: busy ? "正在删除…" : "确认删除",
+            disabled: busy,
+            onClick: () => void (async () => {
+              if (deletingDeviceId) return;
+              deletingDeviceId = device.workerId;
+              renderDeviceSettings();
+              try {
+                await postDeleteDevice(device.workerId);
+                deletingDeviceId = null;
+                confirmDeleteDeviceId = null;
+                toast("已删除设备");
+                closeDeviceSettings();
+                invalidate("catalog", "overview");
+              } catch (err) {
+                deletingDeviceId = null;
+                toast(errorText(err));
+                renderDeviceSettings();
+              }
+            })(),
+          }),
+          h("button", {
+            type: "button", class: "secondary small", text: "取消",
+            disabled: busy,
+            onClick: () => {
+              confirmDeleteDeviceId = null;
+              renderDeviceSettings();
+            },
+          })))
+      : h("button", {
+        type: "button", class: "danger small", text: "删除设备",
+        onClick: () => {
+          confirmDeleteDeviceId = device.workerId;
+          renderDeviceSettings();
+        },
+      }));
+}
+
 /** Session sync and project summaries, kept focused on the device settings modal. */
 function renderDeviceSettings(): void {
   const device = settingsDeviceId ? state.catalog?.devices.find(entry => entry.workerId === settingsDeviceId) : undefined;
   if (!device) return;
   $("device-settings-title").textContent = `${device.displayName || device.hostname} · 设置`;
   const sync = syncNode(device);
+  const reconnect = reconnectHintNode(device);
   $("device-settings-body").replaceChildren(
+    ...(reconnect ? [reconnect] : []),
     h("section", { class: "settings-group" },
       h("h3", { text: "会话同步" }),
       sync ?? h("p", { class: "muted small-note", text: "会话同步不可用。" })),
@@ -1058,7 +1161,8 @@ function renderDeviceSettings(): void {
         type: "button", class: "secondary small", text: "为所有项目重新生成摘要",
         disabled: !device.online, title: device.online ? "" : "设备离线",
         onClick: () => void refreshSummaries(device.workerId),
-      })));
+      })),
+    deleteDeviceNode(device));
 }
 
 export function setupDeviceSettings(): void {
@@ -1115,6 +1219,15 @@ function renderCatalog(): void {
           renderCatalog();
         },
       },
+      {
+        label: "删除设备",
+        danger: true,
+        hidden: device.removable === false,
+        onSelect: () => {
+          confirmDeleteDeviceId = device.workerId;
+          openDeviceSettings(device);
+        },
+      },
     ]);
 
     const head = isEditing
@@ -1155,6 +1268,12 @@ function renderCatalog(): void {
       head,
       h("div", { class: "device-meta" },
         h("span", { class: "muted", text: device.online ? "当前在线" : `上次在线 ${formatTime(device.lastSeenAt)}` }),
+        !device.online
+          ? h("button", {
+            type: "button", class: "link small-note", text: "如何上线？",
+            onClick: () => openDeviceSettings(device),
+          })
+          : null,
         harnessTags(device)),
       noteNode(device),
       projectList(device));
@@ -1242,7 +1361,7 @@ function renderSessionTabs(): void {
       type: "button", role: "tab", class: "harness-tab", "aria-selected": String(plugin.id === target.pluginId),
       ...accentStyle(plugin),
       onClick: () => selectSessionTab(plugin.id),
-    }, pluginMark(plugin), h("span", { class: "harness-name", text: friendlyPluginName(plugin.id) }),
+    }, pluginMark(plugin), h("span", { class: "harness-name", text: friendlyPluginName(plugin.id, plugin.harness?.label) }),
     h("span", { class: "harness-count", text: String(count) }));
   }));
 }
@@ -1433,7 +1552,7 @@ function openExcerpt(session: SessionEntry): void {
   $("excerpt-append-task").hidden = true;
   showText($("excerpt-append-feedback"), "");
   void loadExcerpt("latest");
-  if (target && pluginId === "codex") {
+  if (target && (plugin?.capabilities.includes("session_goal") || pluginId === "codex")) {
     void loadExcerptGoal(excerpt, target.workerId, target.workspace);
   }
 }
@@ -1476,7 +1595,7 @@ const GOAL_STATUS: Readonly<Record<string, string>> = {
 
 async function loadExcerptGoal(excerpt: ExcerptState, workerId: string, workspace: string): Promise<void> {
   try {
-    const { goal } = await fetchSessionGoal(excerpt.sessionId, new URLSearchParams({ workerId, workspace }));
+    const { goal } = await fetchSessionGoal(excerpt.sessionId, new URLSearchParams({ workerId, workspace, pluginId: excerpt.pluginId }));
     if (state.excerpt !== excerpt || !goal) return;
     const scroller = $("excerpt-scroll");
     const follow = excerptAtBottom(scroller);
@@ -1553,7 +1672,7 @@ async function loadExcerpt(read: "latest" | "start" | "next" | "live"): Promise<
   excerpt.loading = true;
   more.disabled = true;
   if (!live) showText($("excerpt-error"), "");
-  const params = new URLSearchParams({ workerId: target.workerId, workspace: target.workspace });
+  const params = new URLSearchParams({ workerId: target.workerId, workspace: target.workspace, pluginId: excerpt.pluginId });
   if (tail) params.set("tail", "1");
   else params.set("offset", String(offset));
   try {
@@ -1595,8 +1714,10 @@ async function loadExcerpt(read: "latest" | "start" | "next" | "live"): Promise<
 
 function renderExcerptMeta(excerpt: ExcerptState, result: SessionReadResult): void {
   let label = result.truncated ? "已加载部分内容" : "全部内容";
+  const byteOffsets = result.offsetUnit === "bytes" ||
+    (result.offsetUnit === undefined && (result.sourceFormat === "claude-code-jsonl" || result.sourceFormat.endsWith("-jsonl")));
   if (excerpt.showingTail) label = "最新消息";
-  else if (result.sourceFormat === "claude-code-jsonl") {
+  else if (byteOffsets) {
     const total = formatBytes(result.totalBytes);
     label = result.truncated ? `已加载 ${formatBytes(excerptProgress(result))} / ${total}` : `全部内容 · ${total}`;
   }

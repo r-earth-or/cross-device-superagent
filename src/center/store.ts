@@ -230,6 +230,16 @@ export class CenterStore {
   listWorkers() { return this.workerStore.listWorkers(); }
   getWorker(workerId: string) { return this.workerStore.getWorker(workerId); }
   touchWorker(workerId: string) { return this.workerStore.touchWorker(workerId); }
+  hasActiveDispatchesForWorker(workerId: string): boolean {
+    return Boolean(this.db.prepare(
+      "SELECT 1 FROM dispatches WHERE (worker_id = ? OR claimed_by = ?) AND status IN ('claimed', 'started') LIMIT 1",
+    ).get(workerId, workerId));
+  }
+  deleteWorker(workerId: string): boolean {
+    const removed = this.transaction(() => this.workerStore.deleteWorker(workerId));
+    this.activity.delete(workerId);
+    return removed;
+  }
 
   // --- tasks ---
   createTask(text: string, rootId?: string) { return this.taskStore.createTask(text, rootId); }

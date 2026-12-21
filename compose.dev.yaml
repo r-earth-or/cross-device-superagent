@@ -6,7 +6,8 @@ services:
       args:
         SUPERAGENT_DEV_BUILD: "1"
     environment:
-      SUPERAGENT_DEV_PLUGIN_DIRS: /opt/superagent/dev-plugins/claude-code-worker-context:/opt/superagent/dev-plugins/codex-worker-context
+      SUPERAGENT_DEV_PLUGIN_DIRS: /opt/superagent/dev-plugins/claude-code-worker-context:/opt/superagent/dev-plugins/codex-worker-context:/opt/superagent/dev-plugins/agy-worker-context
     volumes:
       - ../claude-code-worker-context:/opt/superagent/dev-plugins/claude-code-worker-context:ro
       - ../codex-worker-context:/opt/superagent/dev-plugins/codex-worker-context:ro
+      - ../agy-worker-context:/opt/superagent/dev-plugins/agy-worker-context:ro

@@ -24,6 +24,8 @@ import type { WorkerRelease, WorkerUpdateResultBody } from "../../protocol/worke
  *   POST /console/devices/:id/worker/check      compare the Worker with the center's release
  *   POST /console/devices/:id/worker/settings   {autoCheck}
  *   POST /console/devices/:id/worker/update     replace the Worker with the center's release
+ *   DELETE /console/devices/:id                 remove a device and revoke its token
+ *   POST /console/devices/:id/delete            same (for browsers/clients that prefer POST)
  *
  * Public, gated by a valid one-time install code (never by a session):
  *   GET  /install/:code             POSIX install script
@@ -174,6 +176,7 @@ export function installPs1Script(origin: string, code: string, deviceName: strin
     "$Bin = Join-Path $BinDir 'superagent-worker.mjs'",
     "$EnvFile = Join-Path $SaHome 'worker.env.json'",
     "$StartScript = Join-Path $BinDir 'start.ps1'",
+    "$LaunchVbs = Join-Path $BinDir 'launch.vbs'",
     "",
     "$NodeCmd = Get-Command node -ErrorAction SilentlyContinue",
     "if (-not $NodeCmd) { throw '需要 Node.js 24 或更高版本，未找到 node。' }",
@@ -193,7 +196,7 @@ export function installPs1Script(origin: string, code: string, deviceName: strin
     "Write-Host '==> 领取设备凭据'",
     "$Creds = Invoke-RestMethod -Method Post -Uri \"$Center/install/$Code/redeem?format=json\"",
     "try {",
-    "  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -like \"*$Bin*\" -or $_.CommandLine -like \"*$StartScript*\") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+    "  Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -like \"*$Bin*\" -or $_.CommandLine -like \"*$StartScript*\" -or $_.CommandLine -like \"*$LaunchVbs*\") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
     "} catch { }",
     "Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $StateDir 'worker-journal.db'), (Join-Path $StateDir 'worker-journal.db-wal'), (Join-Path $StateDir 'worker-journal.db-shm')",
     "$Config = [ordered]@{",
@@ -232,34 +235,41 @@ export function installPs1Script(origin: string, code: string, deviceName: strin
     "  \"}\"",
     ")",
     "[System.IO.File]::WriteAllLines($StartScript, $StartLines, (New-Object System.Text.UTF8Encoding($false)))",
+    "$VbsLines = @(",
+    "  'Set fso = CreateObject(\"Scripting.FileSystemObject\")',",
+    "  'dir = fso.GetParentFolderName(WScript.ScriptFullName)',",
+    "  'cmd = \"powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"\"\" & dir & \"\\start.ps1\"\"\"',",
+    "  'CreateObject(\"WScript.Shell\").Run cmd, 0, False'",
+    ")",
+    "[System.IO.File]::WriteAllLines($LaunchVbs, $VbsLines, (New-Object System.Text.UTF8Encoding($false)))",
     "",
     "if ($env:SUPERAGENT_NO_SERVICE -eq '1') {",
-    "  Write-Host \"==> 已跳过任务计划注册；运行 powershell -ExecutionPolicy Bypass -File `\"$StartScript`\" 启动 Worker\"",
+    "  Write-Host \"==> 已跳过任务计划注册；运行 wscript.exe //B //NoLogo `\"$LaunchVbs`\" 静默启动 Worker\"",
     "} else {",
-    "  $LaunchArgs = \"-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `\"$StartScript`\"\"",
+    "  $WscriptArgs = \"//B //NoLogo `\"$LaunchVbs`\"\"",
     "  try {",
     "    $TaskName = 'SuperagentWorker'",
-    "    $Action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $LaunchArgs",
+    "    $Action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $WscriptArgs",
     "    $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME",
     "    $Principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited",
     "    $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)",
     "    try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch { }",
     "    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null",
     "    Start-ScheduledTask -TaskName $TaskName",
-    "    Write-Host \"==> 已注册交互式登录任务计划 SuperagentWorker 并启动（日志：$SaHome\\worker.log）\"",
+    "    Write-Host \"==> 已注册后台任务计划 SuperagentWorker 并启动（日志：$SaHome\\worker.log）\"",
     "  } catch {",
     "    $RunKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'",
     "    $AutoStartOk = $false",
     "    try {",
     "      if (-not (Test-Path $RunKey)) { New-Item -Path $RunKey -Force | Out-Null }",
-    "      Set-ItemProperty -Path $RunKey -Name 'SuperagentWorker' -Value \"powershell.exe $LaunchArgs\"",
+    "      Set-ItemProperty -Path $RunKey -Name 'SuperagentWorker' -Value \"wscript.exe $WscriptArgs\"",
     "      $AutoStartOk = $true",
     "    } catch { }",
-    "    Start-Process -FilePath 'powershell.exe' -ArgumentList $LaunchArgs -WindowStyle Hidden",
+    "    Start-Process -FilePath 'wscript.exe' -ArgumentList $WscriptArgs",
     "    if ($AutoStartOk) {",
-    "      Write-Host \"==> 非管理员模式：已注册当前用户登录自启（HKCU\\...\\Run）并在后台启动（日志：$SaHome\\worker.log）\"",
+    "      Write-Host \"==> 非管理员模式：已注册当前用户登录静默自启（HKCU\\...\\Run）并后台启动（日志：$SaHome\\worker.log）\"",
     "    } else {",
-    "      Write-Host \"==> 任务计划与用户自启注册均失败，已改为后台启动（日志：$SaHome\\worker.log）\"",
+    "      Write-Host \"==> 任务计划与用户自启注册均失败，已改为静默后台启动（日志：$SaHome\\worker.log）\"",
     "    }",
     "  }",
     "}",
@@ -395,6 +405,12 @@ export interface DeviceRouteContext {
   workerUpdates?: WorkerUpdates;
   /** Ask an online Worker to install a release (the worker hub). */
   updateWorker?(workerId: string, release: WorkerRelease): Promise<WorkerUpdateResultBody>;
+  /** True for workers configured statically via environment variables. */
+  isStaticWorker?(workerId: string): boolean;
+  /** Disconnect a live worker socket after deletion. */
+  disconnectWorker?(workerId: string): void;
+  /** Clear in-memory caches for a deleted worker. */
+  onWorkerDeleted?(workerId: string): void;
 }
 
 /** Console-side device endpoints (already authenticated by the caller). */
@@ -424,6 +440,30 @@ export async function handleDeviceConsoleRoute(
       agentPrompt: installAgentPrompt(origin, enrollment.code, enrollment.deviceName, enrollment.options),
       release: (release => release && { version: release.release.version })(readWorkerRelease(ctx.releaseDir)),
     });
+    return true;
+  }
+  const isDelete = (method === "DELETE" && segments.length === 3 && segments[1] === "devices") ||
+    (method === "POST" && segments.length === 4 && segments[1] === "devices" && segments[3] === "delete");
+  if (isDelete) {
+    if (method === "POST") await readBody(req);
+    const workerId = decodeSegment(segments[2]);
+    if (!ctx.store.getWorker(workerId)) {
+      json(res, 404, { error: `unknown worker ${workerId}` });
+      return true;
+    }
+    if (ctx.isStaticWorker?.(workerId)) {
+      json(res, 409, { error: "此设备通过环境变量静态配置，无法从工作台删除" });
+      return true;
+    }
+    if (ctx.store.hasActiveDispatchesForWorker(workerId)) {
+      json(res, 409, { error: "设备上有正在运行的任务，请先取消任务后再删除" });
+      return true;
+    }
+    ctx.store.deleteWorker(workerId);
+    ctx.disconnectWorker?.(workerId);
+    ctx.onWorkerDeleted?.(workerId);
+    ctx.refreshConsole();
+    json(res, 200, { workerId, deleted: true });
     return true;
   }
   if (method === "POST" && segments.length === 4 && segments[1] === "devices" && segments[3] === "note") {

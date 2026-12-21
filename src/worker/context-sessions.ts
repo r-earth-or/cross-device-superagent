@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { ContextQuery, ContextResultBody, ProjectDocs, SESSION_SOURCE_FORMATS, SessionOutline } from "../protocol/worker-ws.js";
+import { pluginQuotaResultSchema, type ContextQuery, type ContextResultBody, type PluginQuotaEntry, type ProjectDocs, type SessionOutline } from "../protocol/worker-ws.js";
 import { errorMessage, logError, sanitizeSecrets } from "../shared/diagnostics.js";
 import { searchSessions } from "./session-search.js";
 
@@ -27,7 +27,8 @@ export interface SessionContextProvider {
     servedBytes: number;
     offsetBytes: number;
     nextOffsetBytes: number;
-    sourceFormat: typeof SESSION_SOURCE_FORMATS[number];
+    sourceFormat: string;
+    offsetUnit?: "bytes" | "items";
     fetchedAt: string;
   }>;
   outline?(workspace: string, sessionId: string, options?: { onAnswer?(text: string): void }): Promise<SessionOutline>;
@@ -61,7 +62,12 @@ function errorBody(error: unknown): ContextResultBody {
   return { error: message || "context query failed" };
 }
 
-interface Source { id: string; sessions: SessionContextProvider }
+interface Source { id: string; sessions: SessionContextProvider; quota?: () => Promise<PluginQuotaEntry[]> }
+
+function sanitizeQuotaText(value: string | null | undefined, max = 128): string | null | undefined {
+  if (value === undefined || value === null) return value;
+  return sanitizeSecrets(value).slice(0, max);
+}
 
 // Ask the named plugin, or else each plugin in turn until one knows the
 // session. With none succeeding, the first plugin's error is the answer.
@@ -92,10 +98,30 @@ export async function handleContextQuery(
   options: ContextQueryHandlerOptions,
 ): Promise<ContextResultBody> {
   try {
+    const all = options.plugins;
+    if (query.kind === "read_quota") {
+      const source = all.find(entry => entry.id === query.pluginId);
+      if (!source) return { error: `plugin ${query.pluginId} is not available on this worker` };
+      if (!source.quota) return { error: "quota queries are not supported by this plugin" };
+      const raw = await source.quota();
+      const quotas: PluginQuotaEntry[] = raw.slice(0, 32).map(entry => ({
+        limitId: sanitizeQuotaText(entry.limitId) ?? null,
+        ...(entry.label !== undefined && { label: sanitizeQuotaText(entry.label) }),
+        ...(entry.accountId !== undefined && { accountId: sanitizeQuotaText(entry.accountId) }),
+        ...(entry.planType !== undefined && { planType: sanitizeQuotaText(entry.planType) }),
+        primary: entry.primary,
+        secondary: entry.secondary,
+        ...(entry.usageAllowed !== undefined && { usageAllowed: entry.usageAllowed }),
+        ...(entry.limitReached !== undefined && { limitReached: sanitizeQuotaText(entry.limitReached) }),
+        fetchedAt: entry.fetchedAt,
+      }));
+      const parsed = pluginQuotaResultSchema.safeParse({ quotas });
+      if (!parsed.success) return { error: "plugin returned an invalid quota payload" };
+      return parsed.data;
+    }
     if (!isAuthorized(query.workspace, options.authorizedWorkspaces)) {
       return { error: "workspace is not authorized for context queries on this worker" };
     }
-    const all = options.plugins;
     if (query.kind === "search_sessions") {
       const source = all.find(source => source.id === query.pluginId);
       if (!source) return { error: "session search plugin unavailable" };

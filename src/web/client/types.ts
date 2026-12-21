@@ -74,11 +74,18 @@ export interface OverviewTask {
   sessions: OverviewSession[];
 }
 
+export interface QuestionOption {
+  label: string;
+  description?: string;
+}
+
 export interface Question {
   id: string;
   taskId: string;
   text: string;
   bindingId?: string;
+  options?: QuestionOption[];
+  multiSelect?: boolean;
   replyPending: boolean;
 }
 
@@ -243,7 +250,7 @@ export interface PluginAppearance {
 export interface CatalogPlugin {
   id: string;
   capabilities: string[];
-  harness?: { name: string; version?: string; model?: string };
+  harness?: { name: string; label?: string; version?: string; model?: string };
   contexts?: PluginContext[];
   appearance?: PluginAppearance;
   disabled: boolean;
@@ -290,6 +297,8 @@ export interface CatalogDevice {
   update?: DeviceWorkerUpdate;
   /** User-written note; the assistant reads it when routing. */
   note?: string;
+  /** False for workers configured statically via center env vars. */
+  removable?: boolean;
 }
 
 export interface EnrollResponse {
@@ -371,6 +380,7 @@ export interface SessionReadResult {
   offsetBytes: number;
   nextOffsetBytes: number;
   sourceFormat: string;
+  offsetUnit?: "bytes" | "items";
   fetchedAt: string;
 }
 

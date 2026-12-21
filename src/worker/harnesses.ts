@@ -1,15 +1,23 @@
 import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 
+function pathEnvValue(env: NodeJS.ProcessEnv): string {
+  const entry = Object.entries(env).find(([key]) => key.toLowerCase() === "path");
+  return entry?.[1] ?? "";
+}
+
 function findOnPath(binary: string): string | null {
-  const dirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
-  const names = process.platform === "win32" ? [`${binary}.exe`, `${binary}.cmd`, binary] : [binary];
+  const dirs = pathEnvValue(process.env).split(path.delimiter).filter(Boolean);
+  const names = process.platform === "win32"
+    ? [`${binary}.exe`, `${binary}.cmd`, `${binary}.bat`, binary]
+    : [binary];
+  const mode = process.platform === "win32" ? constants.F_OK : constants.X_OK;
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = path.join(dir, name);
       try {
         if (!statSync(candidate).isFile()) continue;
-        accessSync(candidate, constants.X_OK);
+        accessSync(candidate, mode);
         return candidate;
       } catch {
         // not here

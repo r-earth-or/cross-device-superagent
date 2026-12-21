@@ -384,6 +384,92 @@ test("watcher report types: answer produces silent progress, escalation reaches 
   assert.ok(escalationPrompt, "the router was woken with the escalation");
 });
 
+test("watcher can cancel a waiting step and finish on user_reply", async t => {
+  const { store, pi, state } = fixture(t);
+  const rootId = await createTaskViaRouter(pi, store);
+  const source = dispatchStep(store, rootId);
+  const row = saveReport(store, source, "question", "Stop here?");
+  assert.ok(store.markResult("one", {
+    dispatchId: source.dispatch.dispatchId, status: "waiting", summary: "Stop here?", reportId: row.reportId,
+  }).ok);
+  await pi.deliverReport(row);
+  await flush();
+  assert.equal(store.getDispatch(source.dispatch.dispatchId).status, "waiting");
+  const question = pi.dialogue(rootId).questions[0];
+  assert.ok(question, "question is waiting for user reply");
+
+  state.script = async ({ input, text }) => {
+    const payload = JSON.parse(text);
+    if (input.role !== "main") {
+      const coordination = payload.coordination;
+      if (coordination.trigger.kind === "user_reply") {
+        return {
+          taskId: coordination.taskId,
+          eventId: coordination.eventId,
+          cancel: ["exec"],
+          finish: { status: "failed", answer: "已按用户要求取消等待步骤并结束任务" },
+        };
+      }
+      return validDecision(coordination);
+    }
+    return defaultRouter(payload);
+  };
+  const receipt = pi.postMessage({ requestId: randomUUID(), text: "算了，先停吧", taskId: rootId, questionId: question.id, source: "test" });
+  assert.equal(receipt.ok, true, receipt.error);
+  await flush();
+  assert.equal(state.lastDecideError, undefined);
+  assert.equal(store.getDispatch(source.dispatch.dispatchId).status, "cancelled");
+  assert.equal(store.getTask(rootId).status, "failed");
+  const failedReport = store.routerEventsSince().find(event => event.kind === "watcher_report" && event.body.type === "failed");
+  assert.ok(failedReport, "failed report reached the router inbox");
+  assert.ok(failedReport.processedAt, "router processed the failed report");
+  const history = store.consoleHistory({ limit: 100 }).messages;
+  assert.ok(history.some(message => message.role === "assistant" && message.text.includes("已按用户要求取消等待步骤并结束任务")));
+});
+
+test("watcher answer on user_reply wakes the main router", async t => {
+  const { store, pi, state } = fixture(t);
+  const rootId = await createTaskViaRouter(pi, store);
+  const source = dispatchStep(store, rootId);
+  const row = saveReport(store, source, "question", "Need input?");
+  assert.ok(store.markResult("one", {
+    dispatchId: source.dispatch.dispatchId, status: "waiting", summary: "Need input?", reportId: row.reportId,
+  }).ok);
+  await pi.deliverReport(row);
+  await flush();
+  const question = pi.dialogue(rootId).questions[0];
+  assert.ok(question, "question is waiting for user reply");
+
+  state.script = async ({ input, text }) => {
+    const payload = JSON.parse(text);
+    if (input.role !== "main") {
+      const coordination = payload.coordination;
+      if (coordination.trigger.kind === "user_reply") {
+        return {
+          taskId: coordination.taskId,
+          eventId: coordination.eventId,
+          cancel: ["exec"],
+          answer: "收到，已停止等待并说明原因",
+        };
+      }
+      return validDecision(coordination);
+    }
+    return defaultRouter(payload);
+  };
+  const receipt = pi.postMessage({ requestId: randomUUID(), text: "算了，我换工具吧", taskId: rootId, questionId: question.id, source: "test" });
+  assert.equal(receipt.ok, true, receipt.error);
+  await flush();
+  assert.equal(state.lastDecideError, undefined);
+  const report = await until(() =>
+    store.routerEventsSince().find(event => event.kind === "watcher_report" && event.body.text === "收到，已停止等待并说明原因"),
+    "escalation report for user_reply answer");
+  assert.equal(report.body.type, "escalation");
+  await until(() => store.getRouterEvent(report.id)?.processedAt, "router processed the reply answer");
+  await flush();
+  const history = store.consoleHistory({ limit: 100 }).messages;
+  assert.ok(history.some(message => message.role === "assistant" && message.text.includes("收到，已停止等待并说明原因")));
+});
+
 test("a watcher that never commits is rebuilt once, then the task stalls and the router is told", async t => {
   const { store, pi, state } = fixture(t);
   state.script = async ({ input, text }) => {
@@ -1262,4 +1348,98 @@ test("a failed main-router prompt never repeats the previous reply and retries a
   );
   assert.equal(pi.unavailableReason, null);
   assert.equal(store.nextRouterEvent(), null);
+});
+
+test("waiting supports structured options with multiSelect and rejects invalid options", async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), "watcher-options-test-"));
+  const savedToken = process.env.SUPERAGENT_CLI_TOKEN;
+  const cliToken = "watcher-options-test-token";
+  process.env.SUPERAGENT_CLI_TOKEN = cliToken;
+  const { state, factory } = fakeFactory();
+  const options = [
+    { label: "方案 A", description: "最快上线" },
+    { label: "方案 B", description: "扩展性最好" },
+  ];
+  const rejected = [];
+  state.script = async ({ input, text }) => {
+    const payload = JSON.parse(text);
+    if (input.role === "main") return defaultRouter(payload);
+    const coord = payload.coordination;
+    if (coord.trigger.kind === "question") {
+      // First verify invalid options (empty label and >16 options) are rejected.
+      const emptyLabel = input.decide({
+        taskId: coord.taskId, eventId: coord.eventId,
+        waiting: { question: "invalid?", bindingId: coord.trigger.source.bindingId, options: [{ label: "   " }] },
+      });
+      rejected.push(emptyLabel);
+      const tooMany = input.decide({
+        taskId: coord.taskId, eventId: coord.eventId,
+        waiting: {
+          question: "invalid?", bindingId: coord.trigger.source.bindingId,
+          options: Array.from({ length: 17 }, (_, i) => ({ label: `opt-${i}` })),
+        },
+      });
+      rejected.push(tooMany);
+      return {
+        taskId: coord.taskId,
+        eventId: coord.eventId,
+        waiting: {
+          question: "要启用哪些方案？",
+          bindingId: coord.trigger.source.bindingId,
+          options,
+          multiSelect: true,
+        },
+      };
+    }
+    return validDecision(coord);
+  };
+  const center = await startCenter({ host: "127.0.0.1", port: 0, stateDir, sessionFactory: factory });
+  t.after(async () => {
+    await center.close();
+    rmSync(stateDir, { recursive: true, force: true });
+    if (savedToken === undefined) delete process.env.SUPERAGENT_CLI_TOKEN;
+    else process.env.SUPERAGENT_CLI_TOKEN = savedToken;
+  });
+  center.store.setWorkerPresence(() => true);
+  center.store.upsertWorker({
+    workerId: "one", hostname: "one", protocolVersion: 1,
+    runtime: { version: "test", build: null, node: "24", platform: "linux", arch: "x64", updatable: false },
+    plugins: [{ id: "claude-code", capabilities: ["review", "test", "reply", "resume"], source: { kind: "local" } }],
+  });
+  const request = async path => {
+    const response = await fetch(`http://127.0.0.1:${center.port}${path}`, {
+      headers: { authorization: `Bearer ${cliToken}` },
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  center.pi.postMessage({ requestId: randomUUID(), text: "Choose options", source: "test" });
+  await flush();
+  const rootId = center.store.listRootTasks()[0]?.taskId;
+  assert.ok(rootId);
+  const source = dispatchStep(center.store, rootId);
+  await center.pi.deliverReport(saveReport(center.store, source, "question", "which plans?"));
+  await flush();
+
+  assert.equal(rejected.length, 2);
+  assert.equal(rejected[0].ok, false);
+  assert.match(rejected[0].message, /non-empty label/);
+  assert.equal(rejected[1].ok, false);
+  assert.match(rejected[1].message, /at most 16 options/);
+
+  const overview = consoleOverviewSchema.parse(await request("/console"));
+  assert.equal(overview.questions.length, 1);
+  assert.deepEqual(overview.questions[0].options, options);
+  assert.equal(overview.questions[0].multiSelect, true);
+
+  const detail = await request(`/console/tasks/${rootId}`);
+  assert.deepEqual(detail.questions[0].options, options);
+  assert.equal(detail.questions[0].multiSelect, true);
+
+  const reportPrompt = state.prompts
+    .filter(item => item.role === "main")
+    .map(item => JSON.parse(item.text))
+    .find(payload => payload.routerEvent.kind === "watcher_report" && payload.routerEvent.body.type === "question");
+  assert.deepEqual(reportPrompt?.routerEvent.body.options, options);
+  assert.equal(reportPrompt?.routerEvent.body.multiSelect, true);
 });

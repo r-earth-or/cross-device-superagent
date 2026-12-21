@@ -2,7 +2,7 @@
    compiled module can be imported and unit-tested directly under Node. */
 
 import type {
-  HistoryMessage, MessageBody, OverviewTask,
+  HistoryMessage, MessageBody, OverviewTask, Question,
   TaskDetail, TaskListEntry, WatcherInfo,
 } from "./types.js";
 
@@ -138,6 +138,14 @@ export type ArrangedTask = TaskListEntry & {
 /** True when a task should be pinned: in flight or with unanswered questions. */
 export function isPinned(task: { status: string; pendingQuestionCount?: number }): boolean {
   return ACTIVE_STATUSES.has(task.status) || (task.pendingQuestionCount ?? 0) > 0;
+}
+
+/** Questions that still await a user answer (hiding submitted/replyPending ones). */
+export function visibleQuestions(
+  questions: readonly Question[],
+  dismissedIds?: ReadonlySet<string>,
+): Question[] {
+  return questions.filter(question => !question.replyPending && !dismissedIds?.has(question.id));
 }
 
 /**
@@ -450,9 +458,11 @@ export function parseResourceUrl(raw: string): PreviewTarget | null {
   return null;
 }
 
-export function friendlyPluginName(pluginId: string): string {
+export function friendlyPluginName(pluginId: string, label?: string): string {
+  if (label?.trim()) return label.trim();
   if (pluginId === "claude-code") return "Claude Code";
   if (pluginId === "codex") return "Codex";
+  if (pluginId === "agy") return "Antigravity CLI";
   return pluginId;
 }
 
@@ -541,4 +551,13 @@ export function parseSessionTurns(excerpt: string, options?: { sourceFormat?: st
   }
   if (!options?.truncated) flushPending();
   return merged;
+}
+
+/** Combine selected choice labels with optional free-text notes for a question reply. */
+export function formatQuestionAnswer(selectedLabels: readonly string[], customText: string): string {
+  const cleaned = selectedLabels.map(label => label.trim()).filter(Boolean);
+  const note = customText.trim();
+  if (!cleaned.length) return note;
+  const chosen = cleaned.join(", ");
+  return note ? `${chosen}\n${note}` : chosen;
 }

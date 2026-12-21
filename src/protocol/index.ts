@@ -16,6 +16,7 @@ const pluginId = nameSchema;
 // registration with only plugin IDs and capabilities still validates.
 export const harnessInfoSchema = z.strictObject({
   name: nameSchema,
+  label: z.string().min(1).max(64).optional(),
   version: z.string().min(1).max(64).optional(),
   model: z.string().min(1).max(128).optional(),
 });
@@ -94,10 +95,12 @@ export const registerSchema = z.strictObject({
   journalEpoch: uuidSchema.optional(),
   hostname: z.string().min(1).max(255),
   runtime: workerRuntimeSchema,
+  /** Worker-level transport/runtime capabilities (decoupled from per-plugin business capabilities). */
+  workerCapabilities: z.array(nameSchema).max(32).optional(),
   // A Worker may register with no plugin: the user then installs one from the console.
   plugins: z.array(z.strictObject({
     id: pluginId,
-    capabilities: z.array(nameSchema).max(32),
+    capabilities: z.array(nameSchema).max(48),
     harness: harnessInfoSchema.optional(),
     contexts: z.array(pluginContextSchema).max(64).optional(),
     appearance: pluginAppearanceSchema.optional(),

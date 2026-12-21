@@ -5,7 +5,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { uuidSchema, type PluginRegistryChoice, type Receipt, type Register, type Report, type Result } from "../protocol/index.js";
 import { isDeepStrictEqual } from "node:util";
 import {
-  DEFAULT_LEASE_MS, INDEX_READ_CAPABILITY, LEASE_SUPERVISION_CAPABILITY, RUN_ACTIVITY_CAPABILITY,
+  DEFAULT_LEASE_MS, INDEX_READ_CAPABILITY, LEASE_SUPERVISION_CAPABILITY, QUOTA_CAPABILITY, RUN_ACTIVITY_CAPABILITY,
   SESSION_APPEND_CAPABILITY, SESSION_SEARCH_CAPABILITY, WORKER_SOCKET_ID_HEADER, type CenterMessage, type PluginResultBody,
   type RunActivity, type RunProgressBody, type RunProgressEntry, type RunQuestionBody, type WorkerRelease,
 } from "../protocol/worker-ws.js";
@@ -22,7 +22,7 @@ declare const __SUPERAGENT_DEV_BUILD__: boolean | undefined;
 import { applyWorkerUpdate, restartWorker } from "./self-update.js";
 import { locateBinary } from "./harnesses.js";
 import { installPlugin, resolvePluginRegistry, uninstallPlugin, writePluginRegistryPreference } from "./plugin-install.js";
-import { CLAUDE_PLUGIN_ID, CODEX_PLUGIN_ID, loadInstalled, loadWorkerPlugins, type LoadedPlugin, type PluginProgressEntry, type PluginRunOutcome, type NativeAnswer, type NativeQuestion } from "./plugins.js";
+import { loadInstalled, loadWorkerPlugins, pluginSettings, type LoadedPlugin, type PluginProgressEntry, type PluginRunOutcome, type NativeAnswer, type NativeQuestion } from "./plugins.js";
 import { lockWorkerState, serveReportSocket, type ReportServerHandle } from "./report-socket.js";
 
 export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
@@ -147,7 +147,7 @@ async function runWorker(): Promise<number> {
     // bindings and context queries name the plugin they belong to.
     const plugins = workerPlugins = await loadWorkerPlugins(config, { cleanup: true });
     const warnMissingHarness = (plugin: LoadedPlugin) => {
-      const configured = plugin.id === CLAUDE_PLUGIN_ID ? config.claudeBin : plugin.id === CODEX_PLUGIN_ID ? config.codexBin : undefined;
+      const configured = pluginSettings(config, plugin.id).command;
       if (plugin.binary && !locateBinary(plugin.binary, configured)) {
         process.stderr.write(`worker: plugin ${plugin.id} is enabled but ${plugin.binary} was not found on PATH\n`);
       }
@@ -173,25 +173,36 @@ async function runWorker(): Promise<number> {
     const contexts = await Promise.all(plugins.map(async plugin => declare(await discover(plugin))));
     const declaredWorkspaces = () => contexts.flat().map(entry => entry.path)
       .filter((entry, index, all) => all.indexOf(entry) === index);
-    const registeredPlugins = () => plugins.map((plugin, index) => ({
-      // index_read: the plugin answers session_outline / project_docs.
-      id: plugin.id, capabilities: [
-        ...plugin.capabilities,
-        RUN_ACTIVITY_CAPABILITY,
-        LEASE_SUPERVISION_CAPABILITY,
-        SESSION_SEARCH_CAPABILITY,
-        ...(plugin.capabilities.includes("resume") && plugin.capabilities.includes("reply") ? [SESSION_APPEND_CAPABILITY] : []),
-        ...(plugin.sessions.outline && plugin.sessions.projectDocs ? [INDEX_READ_CAPABILITY] : []),
-      ],
-      harness: { name: plugin.harness, ...(plugin.model && { model: plugin.model }) },
-      contexts: contexts[index],
-      ...(plugin.appearance && { appearance: plugin.appearance }),
-      source: plugin.source,
-    }));
+    const registeredPlugins = () => plugins.map((plugin, index) => {
+      const hasContext = plugin.capabilities.includes("context");
+      return {
+        // index_read: the plugin answers session_outline / project_docs.
+        // quota: the plugin answers read_quota.
+        id: plugin.id, capabilities: [...new Set([
+          ...plugin.capabilities,
+          RUN_ACTIVITY_CAPABILITY,
+          LEASE_SUPERVISION_CAPABILITY,
+          ...(hasContext ? [SESSION_SEARCH_CAPABILITY] : []),
+          ...(plugin.capabilities.includes("resume") && plugin.capabilities.includes("reply") ? [SESSION_APPEND_CAPABILITY] : []),
+          ...(hasContext && plugin.sessions.outline && plugin.sessions.projectDocs ? [INDEX_READ_CAPABILITY] : []),
+          ...(plugin.quota ? [QUOTA_CAPABILITY] : []),
+        ])],
+        harness: {
+          name: plugin.harness,
+          ...(plugin.label && { label: plugin.label }),
+          ...(plugin.model && { model: plugin.model }),
+        },
+        contexts: contexts[index],
+        ...(plugin.appearance && { appearance: plugin.appearance }),
+        source: plugin.source,
+      };
+    });
     // Sent again on every (re)connect; replaced when plugins change.
     const registration: Register = {
       protocolVersion: 1, workerId: config.workerId, instanceId: randomUUID(), journalEpoch: durable.epoch, hostname: os.hostname(),
-      runtime: workerRuntime({ pluginRegistry: resolvePluginRegistry(config).source }), plugins: registeredPlugins(),
+      runtime: workerRuntime({ pluginRegistry: resolvePluginRegistry(config).source }),
+      workerCapabilities: [RUN_ACTIVITY_CAPABILITY, LEASE_SUPERVISION_CAPABILITY],
+      plugins: registeredPlugins(),
     };
     const socket = client = new WorkerSocketClient(config.centerWsUrl, config.workerToken, registration, receive,
       () => [...supervisions.values()].slice(0, 1024).map(item => item.snapshotActivity()));
@@ -200,7 +211,11 @@ async function runWorker(): Promise<number> {
     // derived from the same canonicalized lists, so what the catalog shows is
     // what the query gate allows.
     const contextOptions = {
-      plugins: plugins.map(plugin => ({ id: plugin.id, sessions: plugin.sessions })),
+      plugins: plugins.map(plugin => ({
+        id: plugin.id,
+        sessions: plugin.sessions,
+        ...(plugin.quota && { quota: () => plugin.quota!() }),
+      })),
       authorizedWorkspaces: declaredWorkspaces(),
     };
     // Periodic session sync: one digest per declared workspace, right after
@@ -598,7 +613,8 @@ async function runWorker(): Promise<number> {
         if (cancelRequests.has(dispatch.dispatchId)) throw new Error(CANCELLED_SUMMARY);
         const { brief } = dispatch;
         const plugin = plugins.find(entry => entry.id === dispatch.pluginId);
-        if (!plugin || !brief || !plugin.capabilities.includes(brief.operation)) {
+        if (!plugin || !brief || !plugin.capabilities.includes(brief.operation) ||
+            (brief.planFirst && !plugin.capabilities.includes("plan_first"))) {
           throw new Error("dispatch operation is unavailable on this Worker");
         }
         // A plugin with running work is never replaced or removed under it.
@@ -773,7 +789,11 @@ async function runWorker(): Promise<number> {
         contexts.splice(index, 1);
       }
       contextOptions.plugins.splice(0, contextOptions.plugins.length,
-        ...plugins.map(plugin => ({ id: plugin.id, sessions: plugin.sessions })));
+        ...plugins.map(plugin => ({
+          id: plugin.id,
+          sessions: plugin.sessions,
+          ...(plugin.quota && { quota: () => plugin.quota!() }),
+        })));
       registration.plugins = registeredPlugins();
       if (previous) void previous.close?.().catch(err => logError(`closing plugin ${id}`, err));
     }
@@ -804,6 +824,7 @@ async function runWorker(): Promise<number> {
       // Discover the new plugin's projects right away.
       const index = plugins.indexOf(loaded);
       contexts[index].splice(0, contexts[index].length, ...declare(await discover(loaded)));
+      registration.plugins = registeredPlugins();
       contextOptions.authorizedWorkspaces.splice(0, contextOptions.authorizedWorkspaces.length, ...declaredWorkspaces());
       process.stdout.write(`worker: installed plugin ${record.id} (${describeSource(loaded)})\n`);
       return { ok: true, pluginId: record.id, source: record.source, unchanged: false };

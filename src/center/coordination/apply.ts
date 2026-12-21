@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { QuestionOption } from "../../protocol/console.js";
 import type { CenterStore } from "../store.js";
 import {
   nextEvent, processEvent, readGraph, reopenGraph, updateRootStatus, writeGraph,
@@ -7,8 +8,41 @@ import {
 import { completionEvidence, dispatchOf, ensureConversation, logMessage } from "./views.js";
 import { bindingTarget, normalizeStep, replyHasCircularDependency, sourceStep } from "./steps.js";
 import {
-  hasText, sessionKey, type Decision, type DecisionActions, type LiveQuestionBody, type WatcherReport, type Waiting,
+  hasText, sessionKey, type Decision, type DecisionActions, type LiveQuestionBody, type QuestionOptionInput,
+  type WatcherReport, type Waiting,
 } from "./types.js";
+
+const DEFAULT_PLAN_APPROVAL_OPTIONS: QuestionOption[] = [
+  { label: "批准", description: "按当前计划继续执行" },
+  { label: "拒绝", description: "退回计划，可在下方补充修改意见" },
+];
+
+function normalizeQuestionOptions(raw: QuestionOptionInput[] | undefined): QuestionOption[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.length > 16) {
+    throw new Error("waiting.options may contain at most 16 options");
+  }
+  const seen = new Set<string>();
+  const normalized: QuestionOption[] = [];
+  for (const item of raw) {
+    const label = typeof item === "string"
+      ? item.trim()
+      : (typeof item?.label === "string" ? item.label.trim() : "");
+    const description = typeof item === "string"
+      ? undefined
+      : (typeof item?.description === "string" ? item.description.trim() : undefined);
+    if (!label || label.length > 512) {
+      throw new Error("each waiting option requires a non-empty label of at most 512 characters");
+    }
+    if (description && description.length > 1024) {
+      throw new Error("waiting option description must be at most 1024 characters");
+    }
+    if (seen.has(label)) continue;
+    seen.add(label);
+    normalized.push(description ? { label, description } : { label });
+  }
+  return normalized.length ? normalized : undefined;
+}
 
 function normalizeEvidence(text: string): string {
   return text.replace(/[`*_~"']/g, "").replace(/\s+/g, " ").trim();
@@ -91,7 +125,7 @@ export function applyDecision(
       const step = graph.steps.find(step => step.id === id);
       if (!step) throw new Error(`unknown step ${id}`);
       if (step.cancelled) continue;
-      if (store.revisePlannedTask(step.childId, "cancelled", event.kind === "user_change")) {
+      if (store.revisePlannedTask(step.childId, "cancelled", true)) {
         step.cancelled = true;
         step.held = false;
       } else {
@@ -251,7 +285,11 @@ export function applyDecision(
     }
     if (event.kind === "user_reply") {
       const bindingId = (event.body as Waiting).bindingId;
-      if (bindingId && !decision.waiting && !graph.steps.some(step => newSteps.some(input => input.id === step.id) &&
+      const origin = bindingId ? (() => {
+        const binding = store.getBinding(bindingId);
+        return binding && graph.steps.find(step => step.childId === binding.taskId);
+      })() : undefined;
+      if (bindingId && !origin?.cancelled && !decision.waiting && !graph.steps.some(step => newSteps.some(input => input.id === step.id) &&
           step.brief.operation === "reply" && step.resumeBindingId === bindingId)) {
         throw new Error("queue a reply back to the waiting session, or ask the user again");
       }
@@ -265,13 +303,31 @@ export function applyDecision(
       graph.waiting = first;
       graph.queuedQuestions = rest;
     }
+    let createdWaiting: Waiting | undefined;
     if (decision.waiting) {
       if (!hasText(decision.waiting.question)) throw new Error("provide a question for the user");
       if (event.source && ["question", "blocked"].includes(event.kind) && decision.waiting.bindingId !== event.source.bindingId) {
         throw new Error("preserve the binding that asked the question");
       }
       if (decision.waiting.bindingId) bindingTarget(store, graph, decision.waiting.bindingId);
-      const question = { ...decision.waiting, questionId: `${graph.rootId}:${event.id}` };
+      const linkedLive = decision.waiting.liveQuestionId ? liveQuestion(decision.waiting.liveQuestionId)?.body : undefined;
+      const options = decision.waiting.options !== undefined
+        ? normalizeQuestionOptions(decision.waiting.options)
+        : linkedLive?.options?.length
+          ? normalizeQuestionOptions(linkedLive.options)
+          : linkedLive?.kind === "plan_approval"
+            ? DEFAULT_PLAN_APPROVAL_OPTIONS.map(option => ({ ...option }))
+            : undefined;
+      const multiSelect = decision.waiting.multiSelect === true && Boolean(options?.length);
+      const question: Waiting = {
+        question: decision.waiting.question,
+        ...(decision.waiting.bindingId && { bindingId: decision.waiting.bindingId }),
+        ...(decision.waiting.liveQuestionId && { liveQuestionId: decision.waiting.liveQuestionId }),
+        ...(options && { options }),
+        ...(multiSelect && { multiSelect: true }),
+        questionId: `${graph.rootId}:${event.id}`,
+      };
+      createdWaiting = question;
       logMessage(store, graph, { id: `question:${question.questionId}`, role: "assistant", kind: "question",
         text: question.question, questionId: question.questionId, bindingId: question.bindingId });
       if (!graph.waiting) {
@@ -316,15 +372,24 @@ export function applyDecision(
     // main agent's persisted inbox; the router decides what the user hears.
     // Reports are collected here and appended by the caller after this
     // transaction commits, so a failed decision reports nothing.
-    if (decision.waiting) {
-      const question = decision.waiting;
-      reports.push({ taskId: rootId, type: "question", text: question.question,
-        questionId: `${graph.rootId}:${event.id}` });
+    if (createdWaiting) {
+      reports.push({
+        taskId: rootId,
+        type: "question",
+        text: createdWaiting.question,
+        questionId: createdWaiting.questionId,
+        ...(createdWaiting.options && { options: createdWaiting.options }),
+        ...(createdWaiting.multiSelect && { multiSelect: true }),
+      });
     }
     if (decision.finish) {
       reports.push({ taskId: rootId, type: decision.finish.status === "completed" ? "done" : "failed", text: decision.finish.answer });
     } else if (decision.answer) {
-      reports.push({ taskId: rootId, type: "progress", text: decision.answer });
+      // A question-card reply (user_reply) bypasses the main router; unless
+      // another report (waiting/escalation) already wakes it, emit an
+      // escalation so the router actually replies to the user.
+      const wakeRouter = event.kind === "user_reply" && !decision.waiting && decision.report?.type !== "escalation";
+      reports.push({ taskId: rootId, type: wakeRouter ? "escalation" : "progress", text: decision.answer });
     }
     if (decision.report) {
       reports.push({ taskId: rootId, type: decision.report.type, text: decision.report.text });

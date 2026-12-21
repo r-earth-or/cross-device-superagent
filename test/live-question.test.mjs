@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { startCenter } from "../dist/center/index.js";
+import { consoleOverviewSchema } from "../dist/protocol/console.js";
 
 const workerEntry = fileURLToPath(new URL("../dist/worker/index.js", import.meta.url));
 const PLUGIN_ID = "mock-ask";
@@ -166,7 +167,7 @@ async function harness(t, { mode, decide, route, leaseMs, watcherCheckIntervalMs
     });
     assert.equal(res.status, 202);
   };
-  return { center, decisions: pi.decisions, submit, stderr: () => stderr };
+  return { center, cliToken, decisions: pi.decisions, submit, stderr: () => stderr };
 }
 
 const step = (workerId, extra = {}) => ({
@@ -324,4 +325,57 @@ test("main router answers a live_question watcher report on behalf of an unavail
   assert.deepEqual(center.pi.dialogue(task.taskId).questions, []);
   const replyEvent = center.pi.snapshot(task.taskId).events.find(item => item.kind === "user_reply");
   assert.equal(replyEvent?.body.source, "router");
+});
+
+test("escalating a live_question inherits its options and defaults plan_approval to approve/reject", async t => {
+  const { center, cliToken, submit } = await harness(t, {
+    mode: "question",
+    decide: (coord, workerId) => {
+      if (coord.trigger.kind === "brief") return { steps: [step(workerId)] };
+      if (coord.trigger.kind === "live_question") {
+        return { waiting: { question: "选哪个数据库？", liveQuestionId: coord.trigger.body.questionId } };
+      }
+      return { answer: "noted" };
+    },
+  });
+  await submit("escalate live question options");
+  const overview = await until(() => {
+    const root = center.store.listTasks().find(item => item.text === "escalate live question options");
+    const questions = root ? center.pi.dialogue(root.taskId).questions : [];
+    return questions.length ? questions : null;
+  }, "escalated question");
+  assert.deepEqual(overview[0].options, [{ label: "postgres" }, { label: "mysql" }]);
+  const res = await fetch(`http://127.0.0.1:${center.port}/console`, {
+    headers: { authorization: `Bearer ${cliToken}` },
+  });
+  assert.equal(res.status, 200);
+  const parsed = consoleOverviewSchema.parse(await res.json());
+  assert.deepEqual(parsed.questions[0].options, [{ label: "postgres" }, { label: "mysql" }]);
+
+  const plan = await harness(t, {
+    mode: "plan",
+    decide: (coord, workerId) => {
+      if (coord.trigger.kind === "brief") return { steps: [step(workerId, { planFirst: true })] };
+      if (coord.trigger.kind === "live_question") {
+        return { waiting: { question: "请确认是否执行该计划", liveQuestionId: coord.trigger.body.questionId } };
+      }
+      return { answer: "noted" };
+    },
+  });
+  await plan.submit("escalate plan approval");
+  const planQuestions = await until(() => {
+    const root = plan.center.store.listTasks().find(item => item.text === "escalate plan approval");
+    const questions = root ? plan.center.pi.dialogue(root.taskId).questions : [];
+    return questions.length ? questions : null;
+  }, "escalated plan question");
+  assert.deepEqual(planQuestions[0].options, [
+    { label: "批准", description: "按当前计划继续执行" },
+    { label: "拒绝", description: "退回计划，可在下方补充修改意见" },
+  ]);
+  const planRes = await fetch(`http://127.0.0.1:${plan.center.port}/console`, {
+    headers: { authorization: `Bearer ${plan.cliToken}` },
+  });
+  assert.equal(planRes.status, 200);
+  const parsedPlan = consoleOverviewSchema.parse(await planRes.json());
+  assert.deepEqual(parsedPlan.questions[0].options.map(item => item.label), ["批准", "拒绝"]);
 });

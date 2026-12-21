@@ -70,6 +70,8 @@ export function buildDialogue(store: CenterStore, taskId: string) {
   }
   const questions = activeQuestions(graph).map(question => ({
     id: question.questionId, text: question.question, bindingId: question.bindingId,
+    ...(question.options?.length && { options: question.options }),
+    ...(question.multiSelect && { multiSelect: true }),
     sequence: store.dialogueSequence(graph.rootId, `question:${question.questionId}`),
     replyPending: graph.events.some(event => event.kind === "user_reply" && !event.processed &&
       (event.body as Waiting).questionId === question.questionId),

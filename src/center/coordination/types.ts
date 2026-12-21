@@ -1,5 +1,7 @@
 import type { DispatchAttachment, WorkBrief } from "../../protocol/index.js";
-import type { DialogueEntry } from "../../protocol/console.js";
+import type { DialogueEntry, QuestionOption } from "../../protocol/console.js";
+
+export type QuestionOptionInput = string | QuestionOption;
 
 export interface StepInput {
   id: string;
@@ -31,6 +33,10 @@ export interface Waiting {
   questionId?: string;
   /** The live_question this user question is about. */
   liveQuestionId?: string;
+  /** Optional structured choices shown alongside free-text reply. */
+  options?: QuestionOption[];
+  /** True when the user may select multiple options. */
+  multiSelect?: boolean;
 }
 
 /** Body of a live_question event: a running native agent asking mid-turn. */
@@ -81,7 +87,7 @@ export interface Decision {
   steer?: { id: string; message: string }[];
   answerQuestion?: { questionId: string; text: string; approved?: boolean }[];
   accept?: { id: string; evidence: string }[];
-  waiting?: Waiting;
+  waiting?: Omit<Waiting, "options"> & { options?: QuestionOptionInput[] };
   finish?: { status: "completed" | "failed"; answer: string };
   report?: { type: "progress" | "escalation"; text: string };
 }
@@ -98,6 +104,8 @@ export interface WatcherReport {
   type: "progress" | "question" | "done" | "failed" | "escalation";
   text: string;
   questionId?: string;
+  options?: QuestionOption[];
+  multiSelect?: boolean;
 }
 
 export class ReplyConflict extends Error {}

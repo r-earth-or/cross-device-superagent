@@ -215,6 +215,13 @@ export async function startCenter(options?: {
     summaryBusy: (workerId, workspace) => summaryBuilder.busy(workerId, workspace),
     sessionSync: () => sessionSync,
     updateWorker: (workerId, release) => hub.updateWorker(workerId, release),
+    isStaticWorker: workerId => credentials.has(workerId),
+    disconnectWorker: workerId => hub.disconnect(workerId),
+    onWorkerDeleted: workerId => {
+      for (const key of sessionListCache.keys()) {
+        if (key.startsWith(`${workerId}\0`)) sessionListCache.delete(key);
+      }
+    },
   };
   const authorizeWorker = (id: string, token: string) => credentials.has(id)
     ? matchesSecret(token, credentials.get(id)!)
@@ -340,6 +347,7 @@ export async function startCenter(options?: {
         sessionIndex,
         sessionSync,
         workerUpdates,
+        isStaticWorker: workerId => credentials.has(workerId),
       }, req, res, method, segments, url)) return;
     }
 

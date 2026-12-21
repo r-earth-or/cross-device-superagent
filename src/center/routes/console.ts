@@ -202,7 +202,8 @@ export async function handleConsoleRoute(
         };
       });
       return {
-        ...task, archived: task.archivedAt !== null, sessions, pendingQuestionCount: pending.length,
+        ...task, archived: task.archivedAt !== null, sessions,
+        pendingQuestionCount: pending.filter(question => !question.replyPending).length,
         ...(pi.watcherStatus(task.taskId) && { watcher: pi.watcherStatus(task.taskId) }),
       };
     });
@@ -214,7 +215,7 @@ export async function handleConsoleRoute(
       counts: {
         onlineWorkers: workers.filter(worker => worker.online).length,
         runningTasks: tasks.filter(task => ["pending", "dispatched", "running"].includes(task.status)).length,
-        pendingQuestions: questions.length,
+        pendingQuestions: questions.filter(question => !question.replyPending).length,
       },
     });
     return true;

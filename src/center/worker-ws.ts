@@ -405,9 +405,12 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
       }
     });
     ws.on("message", (raw, binary) => {
+      let rawMessage: { type?: unknown; requestId?: unknown } | undefined;
       try {
         if (binary) throw new Error("binary worker event");
-        const event = workerMessageSchema.parse(JSON.parse(raw.toString()));
+        const decoded: unknown = JSON.parse(raw.toString());
+        if (decoded && typeof decoded === "object") rawMessage = decoded as { type?: unknown; requestId?: unknown };
+        const event = workerMessageSchema.parse(decoded);
         if (!peer.registered) {
           if (event.type !== "register" || event.body.workerId !== workerId) {
             ws.close(1008, "registration identity mismatch");
@@ -419,8 +422,10 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
           peer.registered = true;
           previous?.terminate();
           store.setRunActivity(workerId, []);
-          const activity = event.body.plugins.some(plugin => plugin.capabilities.includes(RUN_ACTIVITY_CAPABILITY));
-          const lease = event.body.plugins.some(plugin => plugin.capabilities.includes(LEASE_SUPERVISION_CAPABILITY));
+          const activity = Boolean(event.body.workerCapabilities?.includes(RUN_ACTIVITY_CAPABILITY)) ||
+            event.body.plugins.some(plugin => plugin.capabilities.includes(RUN_ACTIVITY_CAPABILITY));
+          const lease = Boolean(event.body.workerCapabilities?.includes(LEASE_SUPERVISION_CAPABILITY)) ||
+            event.body.plugins.some(plugin => plugin.capabilities.includes(LEASE_SUPERVISION_CAPABILITY));
           send(ws, { type: "registered", ...(activity && { runActivity: true as const }), ...(lease && { leaseSupervision: true as const }) });
           for (const row of store.pushesToReconcile(workerId, event.body.journalEpoch)) {
             if (row.nativeSessionId && !event.body.plugins.some(plugin =>
@@ -699,6 +704,13 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
         }
       } catch (err) {
         logError(`worker socket ${workerId}`, err);
+        if (rawMessage?.type === "context_result" && typeof rawMessage.requestId === "string") {
+          const pending = pendingQueries.get(rawMessage.requestId);
+          if (pending && pending.workerId === workerId) {
+            settleQuery(rawMessage.requestId)?.resolve({ error: "worker returned an invalid context result" });
+            return;
+          }
+        }
         send(ws, { type: "error", message: "invalid or unhandled worker event" });
       }
     });
@@ -950,6 +962,21 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
     return true;
   }
 
+  /** Disconnect an online worker socket (e.g. after device removal). */
+  function disconnect(workerId: string, reason = "device removed"): void {
+    const ws = online.get(workerId);
+    if (!ws) return;
+    online.delete(workerId);
+    store.setRunActivity(workerId, []);
+    rejectQueries(workerId, () => new ContextQueryError("offline", reason));
+    for (const active of [...activeAttachments.values()]) if (active.ws === ws) active.destroy();
+    try {
+      ws.close(4003, truncateWsCloseReason(reason));
+    } catch {
+      ws.terminate();
+    }
+  }
+
   return {
     notify,
     queryContext,
@@ -965,6 +992,7 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
     notifyLeaseRenew,
     notifySteer,
     notifyQuestionAnswer,
+    disconnect,
     online: isOnline,
     close: () => new Promise<void>(resolve => {
       clearInterval(heartbeat);

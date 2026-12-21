@@ -53,10 +53,22 @@ function defaultPluginDirs(): string[] {
   if (fromEnv) {
     return fromEnv.split(path.delimiter).map(entry => entry.trim()).filter(Boolean);
   }
-  return [
-    path.resolve(CORE_ROOT, "../claude-code-worker-context"),
-    path.resolve(CORE_ROOT, "../codex-worker-context"),
-  ].filter(dir => existsSync(path.join(dir, "package.json")));
+  const parent = path.resolve(CORE_ROOT, "..");
+  try {
+    return readdirSync(parent, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && entry.name.endsWith("-worker-context"))
+      .map(entry => path.join(parent, entry.name))
+      .filter(dir => {
+        const pkg = readPackageJson(dir) as (PackageJson & { superagent?: unknown }) | null;
+        return Boolean(pkg?.superagent && typeof pkg.superagent === "object");
+      })
+      .sort();
+  } catch {
+    return [
+      path.resolve(CORE_ROOT, "../claude-code-worker-context"),
+      path.resolve(CORE_ROOT, "../codex-worker-context"),
+    ].filter(dir => existsSync(path.join(dir, "package.json")));
+  }
 }
 
 function readPackageJson(dir: string): PackageJson | null {

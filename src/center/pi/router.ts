@@ -52,7 +52,12 @@ export function routerPayload(
         taskId: task.taskId,
         title: task.text.split("\n")[0].slice(0, 200),
         status: task.status,
-        pendingQuestions: graph.dialogue(task.taskId).questions.map(question => ({ id: question.id, text: question.text })),
+        pendingQuestions: graph.dialogue(task.taskId).questions.map(question => ({
+          id: question.id,
+          text: question.text,
+          ...(question.options?.length && { options: question.options }),
+          ...(question.multiSelect && { multiSelect: true }),
+        })),
         lastWatcherReport: watcherLastReport(store, task.taskId).lastReport ?? null,
         steps: snapshot ? snapshot.steps.map(step => ({ id: step.id, goal: step.goal, state: step.state })) : [],
       };

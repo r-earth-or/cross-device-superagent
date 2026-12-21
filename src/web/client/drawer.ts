@@ -106,7 +106,7 @@ function renderDrawer(): void {
   $("task-archive").hidden = task?.archived === true;
   $("task-unarchive").hidden = task?.archived !== true;
 
-  const questions = detail?.questions ?? [];
+  const questions = (detail?.questions ?? []).filter(question => !question.replyPending);
   const events = buildTimeline(detail);
   const timeline = $("timeline");
   timeline.replaceChildren(...events.map(event => h("li", { class: `event kind-${event.kind}` },
@@ -116,9 +116,22 @@ function renderDrawer(): void {
       h("time", { class: "muted", datetime: event.at, text: formatTime(event.at) })),
     event.body ? h("div", { class: "message-text md-content" }, renderMarkdown(event.body)) : null)));
   if (questions.length) {
-    timeline.append(...questions.map(question => h("li", { class: "event kind-question" },
-      h("div", { class: "message-meta" }, chip("待答问题", "tone-warn")),
-      h("div", { class: "message-text", text: question.text }))));
+    timeline.append(...questions.map(question => {
+      const optionsPreview = question.options?.length
+        ? h("div", { class: "question-options-preview" },
+          ...question.options.map(option => {
+            const c = chip(option.label, "tone-muted");
+            if (option.description) c.title = option.description;
+            return c;
+          }))
+        : null;
+      return h("li", { class: "event kind-question" },
+        h("div", { class: "message-meta" },
+          chip("待答问题", "tone-warn"),
+          question.multiSelect ? chip("可多选", "tone-muted") : null),
+        h("div", { class: "message-text", text: question.text }),
+        optionsPreview);
+    }));
   }
   showText($("timeline-note"), events.length || questions.length ? "" : "暂无记录。");
 }

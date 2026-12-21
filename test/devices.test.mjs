@@ -198,6 +198,9 @@ test("enrollment: Windows PowerShell script and JSON redeem work as a single-use
   assert.match(ps1, /\$code -eq 75/);
   assert.match(ps1, /Register-ScheduledTask/);
   assert.match(ps1, /LogonType Interactive/);
+  assert.match(ps1, /launch\.vbs/);
+  assert.match(ps1, /wscript\.exe/);
+  assert.match(ps1, /WScript\.Shell/);
 
   const redeemed = await fetch(`${base}/install/${code}/redeem?format=json`, { method: "POST" });
   assert.equal(redeemed.status, 200);
@@ -208,6 +211,82 @@ test("enrollment: Windows PowerShell script and JSON redeem work as a single-use
   assert.equal(creds.allowBrief, true);
   assert.equal((await fetch(`${base}/install/${code}/ps1`)).status, 404, "consumed code no longer serves ps1");
   assert.equal((await fetch(`${base}/install/${code}/redeem?format=json`, { method: "POST" })).status, 404);
+});
+
+test("device deletion: removes enrolled device, revokes token, guards static and active devices", { timeout: 20000 }, async t => {
+  const { base, api, handle } = await center(t);
+
+  // Unknown device -> 404
+  assert.equal((await api("DELETE", "/console/devices/nobody")).status, 404);
+  assert.equal((await api("POST", "/console/devices/nobody/delete", {})).status, 404);
+
+  // Active started dispatch -> 409
+  const enrolledBusy = await api("POST", "/console/devices/enroll", {
+    deviceName: "忙碌设备", autoPlugins: true, allowProfile: false, allowBrief: true,
+  });
+  const busyCreds = await (await fetch(`${base}${/(\/install\/[a-f0-9]{32})/.exec(enrolledBusy.payload.command)[1]}/redeem?format=json`, { method: "POST" })).json();
+  const busyWs = connectWorker(base, busyCreds.workerId, busyCreds.workerToken);
+  t.after(() => busyWs.ws.terminate());
+  await until(() => busyWs.messages.some(message => message.type === "registered"), "busy worker registered");
+  const task = handle.store.createTask("active task");
+  const dispatch = handle.store.createDispatch({ taskId: task.taskId, workerId: busyCreds.workerId, pluginId: "claude-code", goal: "active task" });
+  assert.ok(handle.store.reservePush(busyCreds.workerId, dispatch.dispatchId));
+  assert.ok(handle.store.markStarted(busyCreds.workerId, { dispatchId: dispatch.dispatchId, bindingId: randomUUID(), harnessSessionRef: randomUUID() }).ok);
+  assert.equal((await api("POST", `/console/devices/${busyCreds.workerId}/delete`, {})).status, 409);
+
+  // Enrolled idle connected device -> deleted, disconnected, token revoked
+  const enrolled = await api("POST", "/console/devices/enroll", {
+    deviceName: "待删除笔记本", autoPlugins: true, allowProfile: false, allowBrief: true,
+  });
+  const code = /\/install\/([a-f0-9]{32})'/.exec(enrolled.payload.command)[1];
+  const creds = await (await fetch(`${base}/install/${code}/redeem?format=json`, { method: "POST" })).json();
+  const ws = connectWorker(base, creds.workerId, creds.workerToken);
+  let closed = false;
+  ws.ws.once("close", () => { closed = true; });
+  await until(() => ws.messages.some(message => message.type === "registered"), "enrolled worker registered");
+  handle.store.setDeviceNote(creds.workerId, "old note");
+
+  const catalogBefore = await api("GET", "/console/catalog");
+  assert.equal(catalogBefore.payload.devices.find(d => d.workerId === creds.workerId).removable, true);
+
+  const deleted = await api("POST", `/console/devices/${creds.workerId}/delete`, {});
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.payload, { workerId: creds.workerId, deleted: true });
+  await until(() => closed, "deleted worker socket closed");
+  assert.equal((await api("GET", "/console/catalog")).payload.devices.some(d => d.workerId === creds.workerId), false);
+  assert.equal(handle.store.getDeviceNote(creds.workerId), null);
+  assert.equal(handle.store.getMeta(`worker.token.${creds.workerId}`), null);
+  assert.equal(new DeviceRegistry(handle.store).verifyToken(creds.workerId, creds.workerToken), false);
+
+  // Deleting again -> 404
+  assert.equal((await api("DELETE", `/console/devices/${creds.workerId}`)).status, 404);
+});
+
+test("device deletion: rejects env-configured static worker", { timeout: 20000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), "sa-devices-static-"));
+  const cliToken = randomUUID();
+  const workerToken = randomUUID();
+  withEnv(t, {
+    SUPERAGENT_CLI_TOKEN: cliToken,
+    SUPERAGENT_WORKER_ID: "local",
+    SUPERAGENT_WORKER_TOKEN: workerToken,
+    SUPERAGENT_WORKERS_JSON: undefined,
+    SUPERAGENT_PI_PROVIDER: undefined,
+    SUPERAGENT_PI_MODEL: undefined,
+  });
+  const handle = await startCenter({ host: "127.0.0.1", port: 0, stateDir: join(dir, "center") });
+  t.after(async () => {
+    await handle.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const base = `http://127.0.0.1:${handle.port}`;
+  const staticWorker = connectWorker(base, "local", workerToken);
+  t.after(() => staticWorker.ws.terminate());
+  await until(() => staticWorker.messages.some(message => message.type === "registered"), "static worker registered");
+  const catalog = await (await fetch(`${base}/console/catalog`, { headers: { authorization: `Bearer ${cliToken}` } })).json();
+  assert.equal(catalog.devices.find(d => d.workerId === "local").removable, false);
+  const delRes = await fetch(`${base}/console/devices/local`, { method: "DELETE", headers: { authorization: `Bearer ${cliToken}` } });
+  assert.equal(delRes.status, 409);
 });
 
 const OUTLINE = (sessionId, extra = {}) => ({
