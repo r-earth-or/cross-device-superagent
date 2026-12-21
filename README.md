@@ -2,12 +2,12 @@
 
 # cross-device-superagent
 
-**在这里发一句话，让散落在你每台设备上的 Claude Code 和 Codex 现场干活。**  
+**在这里发一句话，让散落在你每台设备上的 Claude Code、Codex 和 Antigravity CLI 现场干活。**  
 名字暂时还没想好，先用cds吧~
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D24-339933.svg)](https://nodejs.org/)
-[![Harness](https://img.shields.io/badge/harness-Claude%20Code%20%7C%20Codex-8957e5.svg)](#平台与状态)
+[![Harness](https://img.shields.io/badge/harness-Claude%20Code%20%7C%20Codex%20%7C%20Antigravity%20CLI-8957e5.svg)](#平台与状态)
 
 [演示](#演示) · [核心体验](#核心体验) · [快速开始](#快速开始) · [工作方式](#工作方式) · [技术参考](docs/reference.md)
 
@@ -17,7 +17,7 @@
 
 ![演示：在输入框发一句话，消息化作光束抵达家里台式机上的 Codex 现场干活并回传结果](docs/images/demo.gif)
 
-<p align="center"><sub>在中心发一句话 → 自动匹配设备与项目 → 光束直达边缘设备上的 Codex / Claude Code 现场执行 → 完成后把结果带回中心。<a href="docs/images/demo.mp4">观看高清视频 (demo.mp4)</a></sub></p>
+<p align="center"><sub>在中心发一句话 → 自动匹配设备与项目 → 光束直达边缘设备上的 Codex / Claude Code / Antigravity CLI 现场执行 → 完成后把结果带回中心。<a href="docs/images/demo.mp4">观看高清视频 (demo.mp4)</a></sub></p>
 
 ## 最酷的是什么
 
@@ -47,7 +47,7 @@ cross-device-superagent **不替代**你现有的本地工作流，而是把各�
 ## 核心体验
 
 - **自动选设备 + 多 harness 协同，专属 Watcher 盯盘**　主 Agent 基于自动沉淀的项目摘要与记忆自行路由，无需你手动报机器名；每个任务配一个独立的 watcher，负责拆解多步骤与多 harness 接力任务（如 Codex 实现 + Claude Code 审查）、巡检和按证据验收。普通问题自己消化，真正需要拍板时才打扰你。
-- **沿用本地上下文与权限**　派工时在原项目目录启动原生 Claude Code / Codex，照常加载本地规则、Skills、MCP 和已有会话。权限继承你的本地配置（受委派回合以 `auto` 为下限），遇到需要人工确认的提问、工具审批或计划审批会实时回传中心，绝不盲目跳过权限。
+- **沿用本地上下文与权限**　派工时在原项目目录启动原生 Claude Code / Codex / Antigravity CLI，照常加载本地规则、Skills、MCP 和已有会话。权限继承你的本地配置（受委派回合以 `auto` 为下限），遇到需要人工确认的提问、工具审批或计划审批会实时回传中心，绝不盲目跳过权限。
 - **终端直接聊，记忆不断层**　被介入过的会话自带轻量回报约定（随会话保存，不依赖钩子，`claude --resume` / `codex resume` 照常生效）。之后你绕过中心直接和本地助手说话，变化会自动同步回中心；空闲时（默认凌晨 3 点）「做梦」Agent 只读复盘主对话、任务进展和原生会话，更新长期记忆与项目摘要并留存可回滚日志。
 - **浏览器直达现场，运维省心**　在 Web 工作台直接浏览各设备的文件树、Markdown / 图片 / Word，以及穿透预览开发服务页面（支持 WebSocket 热更新）。一行命令接入设备，Worker 与中心同源构建，在线一键更新。
 
@@ -55,9 +55,10 @@ cross-device-superagent **不替代**你现有的本地工作流，而是把各�
 
 ### 前置条件
 
+- **推荐**：将所有设备置于同一局域网或虚拟局域网中（如 Tailscale、WireGuard 等）。
 - **一台运行中心的机器**：安装 Docker（`compose.yaml` 默认 `network_mode: host`，Linux 开箱即用；macOS / Windows 的 Docker Desktop 需开启 Host Networking 或改用端口映射）。
-- **要接入的边缘设备**：Node.js 24+，并已安装、登录至少一个受支持的助手（`claude` 或 `codex`）。
-- **一个模型 API**：OpenAI Chat Completions / Responses 或 Anthropic Messages 兼容接口。**用于中心的主 Agent 路由、watcher、做梦和项目摘要**，与各设备上 Claude Code / Codex 自己的账号订阅相互独立。
+- **要接入的边缘设备**：Node.js 24+，并已安装、登录至少一个受支持的助手（`claude`、`codex` 或 `agy`）。
+- **一个模型 API**：OpenAI Chat Completions / Responses 或 Anthropic Messages 兼容接口。**用于中心的主 Agent 路由、watcher、做梦和项目摘要**，与各设备上 Claude Code / Codex / Antigravity CLI 自己的账号订阅相互独立。
 
 ### 1. 启动中心并登录
 
@@ -73,7 +74,7 @@ docker exec superagent-center cat /var/lib/superagent/center/initial-password.tx
 
 - **接入中心模型**：在「**设置 → 通用 → 模型接入 → 模型接入管理**」添加你的模型接口，并设置首选与备选模型。
 - **接入边缘设备**：在「**设置 → 设备 → 新建设备**」填写设备名后，把生成的一次性命令粘贴到目标设备终端运行（支持 Linux / macOS `sh` 与 Windows PowerShell），或把「交给 Agent」提示词直接发给那台设备上的编程助手。
-- **安装执行端插件**：出于安全考虑，Worker 启动时不会自动下载插件。设备上线后，点该设备的「**插件与版本**」，手动安装官方的 **Claude Code** 或 **Codex** 插件。
+- **安装执行端插件**：出于安全考虑，Worker 启动时不会自动下载插件。设备上线后，点该设备的「**插件与版本**」，手动安装官方的 **Claude Code**、**Codex** 或 **Antigravity CLI（`agy`）** 插件。
 
 > 中心默认只监听 `127.0.0.1`。跨设备接入时请放在内网或 Tailscale / WireGuard 等 VPN 中，并先阅读「[安全须知](#安全须知)」。
 
@@ -98,7 +99,7 @@ superagent catalog   # 查看在线设备、插件与项目目录
 - **中心**（本仓库）：Node.js 服务，内嵌 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) Agent SDK，负责主 Agent 路由、任务 watcher、项目摘要、夜间做梦和状态持久化（SQLite + 文件）。
 - **Worker**：约 1 MB 的纯 JavaScript 单文件 ES 模块，由各设备自带 Node.js 24+ 运行，主动通过 WebSocket 单向出站连接中心。
 - **插件**：每个 harness 一个独立包，负责启动、续接、读取原生会话和注入回报约定。
-  - 官方插件：[Claude Code](https://github.com/r-earth-or/claude-code-worker-context) · [Codex](https://github.com/r-earth-or/codex-worker-context)
+  - 官方插件：[Claude Code](https://github.com/r-earth-or/claude-code-worker-context) · [Codex](https://github.com/r-earth-or/codex-worker-context) · [Antigravity CLI (agy)](https://github.com/r-earth-or/agy-worker-context)
 
 环境变量、接口、插件来源校验、租约与进度监督等完整说明见 [技术参考](docs/reference.md)。
 
@@ -115,7 +116,7 @@ superagent catalog   # 查看在线设备、插件与项目目录
 - **Linux**：已支持（推荐）。
 - **macOS**：实验性，安装脚本与 launchd 自启动待进一步真机验证。
 - **Windows**：实验性，已提供 PowerShell 安装脚本、Named Pipe IPC 与计划任务。
-- **Harness**：已支持 Claude Code、Codex。
+- **Harness**：已支持 Claude Code、Codex、Antigravity CLI（`agy`）。
 
 ## 参与开发
 
@@ -143,4 +144,4 @@ npm test               # 构建并运行全部测试
 
 [Apache-2.0](LICENSE)，版权所有 © 2026 r-earth-or。
 
-Claude Code 是 Anthropic 的商标，Codex 是 OpenAI 的商标。示意图与演示视频中的图标仅用于说明兼容性，来自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT）。本项目是独立的开源项目，与上述公司没有关联。
+Claude Code 是 Anthropic 的商标，Codex 是 OpenAI 的商标，Antigravity 是 Google 的商标。示意图与演示视频中的图标仅用于说明兼容性，来自 [LobeHub Icons](https://github.com/lobehub/lobe-icons)（MIT）。本项目是独立的开源项目，与上述公司没有关联。
