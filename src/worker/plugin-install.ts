@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import path from "node:path";
 import { PLUGIN_REGISTRY_CHOICES, nameSchema, type PluginRegistryChoice, type PluginRegistrySource, type PluginSource } from "../protocol/index.js";
 import { DEV_PLUGIN_REGISTRY_PATH } from "../protocol/worker-ws.js";
-import { formatNpmSpec, isExactVersion, isNpmPackageName, type NpmSpec } from "../shared/npm-spec.js";
-import { isDevBuild } from "./build-info.js";
+import { compareSemver, formatNpmSpec, isExactVersion, isNpmPackageName, isPrerelease, satisfiesMinVersion, type NpmSpec } from "../shared/npm-spec.js";
+import { isDevBuild, workerVersion } from "./build-info.js";
 import { PLUGIN_API_VERSION, officialById, officialByPackage } from "./official-plugins.js";
 import { TARBALL_MAX_BYTES, extractTarball } from "./tar.js";
 
@@ -34,6 +34,7 @@ const MAX_TARBALL_REDIRECTS = 3;
 
 export interface PluginManifest {
   apiVersion: number;
+  minWorkerVersion?: string;
   id: string;
   /** Module, relative to the package root, that exports createWorkerPlugin(host). */
   entry: string;
@@ -45,6 +46,20 @@ export interface PluginManifest {
    * dependencies, no install scripts) into the plugin's node_modules.
    */
   dependencies?: Record<string, string>;
+}
+
+/** Higher plugin version that was skipped because the current Worker is too old. */
+export interface HeldBackUpgrade {
+  latestVersion: string;
+  minWorkerVersion?: string;
+  apiVersion?: number;
+}
+
+export class PluginCompatibilityError extends Error {
+  constructor(message: string, readonly required: { minWorkerVersion?: string; apiVersion?: number } = {}) {
+    super(message);
+    this.name = "PluginCompatibilityError";
+  }
 }
 
 /** At most this many pinned dependencies per plugin. */
@@ -162,15 +177,30 @@ function writeInstalled(stateDir: string, file: InstalledFile): void {
 }
 
 /** Validate the `superagent` block of a plugin's package.json. */
-export function readManifest(packageJson: unknown): PluginManifest {
+export function readManifest(packageJson: unknown, options?: { workerVersion?: string }): PluginManifest {
   const pkg = packageJson as { superagent?: Record<string, unknown>; dependencies?: Record<string, unknown> } | null;
   const block = pkg?.superagent;
   if (!block || typeof block !== "object") {
     throw new Error("package.json has no \"superagent\" block: this is not a Superagent plugin");
   }
-  const { apiVersion, id, entry, binary } = block;
+  const { apiVersion, id, entry, binary, minWorkerVersion } = block;
   if (apiVersion !== PLUGIN_API_VERSION) {
-    throw new Error(`plugin targets plugin API ${String(apiVersion)}, this Worker implements ${PLUGIN_API_VERSION}`);
+    throw new PluginCompatibilityError(
+      `plugin targets plugin API ${String(apiVersion)}, this Worker implements ${PLUGIN_API_VERSION}（需要同步升级中心本体和 Worker）`,
+      typeof apiVersion === "number" && Number.isInteger(apiVersion) && apiVersion > 0 ? { apiVersion } : {},
+    );
+  }
+  if (minWorkerVersion !== undefined) {
+    if (typeof minWorkerVersion !== "string" || !isExactVersion(minWorkerVersion)) {
+      throw new Error("plugin manifest has an invalid minWorkerVersion");
+    }
+    const current = options?.workerVersion ?? workerVersion();
+    if (!satisfiesMinVersion(current, minWorkerVersion)) {
+      throw new PluginCompatibilityError(
+        `该插件要求 Worker >= ${minWorkerVersion}（当前为 ${current}），请先同步升级中心本体和 Worker`,
+        { minWorkerVersion },
+      );
+    }
   }
   if (typeof id !== "string" || !nameSchema.safeParse(id).success) throw new Error("plugin manifest has an invalid id");
   if (typeof entry !== "string" || !entry || entry.length > 256 || path.isAbsolute(entry) ||
@@ -191,7 +221,9 @@ export function readManifest(packageJson: unknown): PluginManifest {
     throw new Error(`plugin declares more than ${MAX_PLUGIN_DEPENDENCIES} dependencies`);
   }
   return {
-    apiVersion, id, entry, ...(binary !== undefined && { binary: binary as string }),
+    apiVersion,
+    ...(minWorkerVersion !== undefined && { minWorkerVersion }),
+    id, entry, ...(binary !== undefined && { binary: binary as string }),
     ...(Object.keys(dependencies).length > 0 && { dependencies }),
   };
 }
@@ -258,28 +290,116 @@ interface VersionDoc {
   tarball: string;
   integrity: string;
   attestationsUrl?: string;
+  superagent?: { apiVersion?: unknown; minWorkerVersion?: unknown };
 }
 
-async function resolveVersion(registry: string, spec: NpmSpec, headers?: Record<string, string>): Promise<VersionDoc> {
-  const encoded = spec.name.startsWith("@") ? `@${encodeURIComponent(spec.name.slice(1))}` : encodeURIComponent(spec.name);
-  const doc = await fetchJson(`${registry}/${encoded}/${spec.version ?? "latest"}`, headers ? { headers } : undefined) as {
+function encodePackageName(name: string): string {
+  return name.startsWith("@") ? `@${encodeURIComponent(name.slice(1))}` : encodeURIComponent(name);
+}
+
+function parseVersionDoc(registry: string, expectedName: string, raw: unknown, expectedVersion?: string): VersionDoc {
+  const doc = raw as {
     name?: unknown; version?: unknown;
+    superagent?: unknown;
     dist?: { tarball?: unknown; integrity?: unknown; attestations?: { url?: unknown } };
-  };
-  if (doc.name !== spec.name || typeof doc.version !== "string" || !isExactVersion(doc.version) ||
-      (spec.version && doc.version !== spec.version)) {
-    throw new Error(`registry answered with a different package than ${formatNpmSpec(spec)}`);
+  } | null;
+  if (!doc || typeof doc !== "object" || doc.name !== expectedName || typeof doc.version !== "string" || !isExactVersion(doc.version) ||
+      (expectedVersion && doc.version !== expectedVersion)) {
+    throw new Error(`registry answered with a different package than ${formatNpmSpec({ name: expectedName, ...(expectedVersion && { version: expectedVersion }) })}`);
   }
   const integrity = doc.dist?.integrity;
   if (typeof integrity !== "string" || !integrity.startsWith("sha512-")) {
-    throw new Error(`${spec.name}@${doc.version} has no sha512 integrity in the registry`);
+    throw new Error(`${expectedName}@${doc.version} has no sha512 integrity in the registry`);
   }
+  const superagent = doc.superagent && typeof doc.superagent === "object" && !Array.isArray(doc.superagent)
+    ? doc.superagent as { apiVersion?: unknown; minWorkerVersion?: unknown }
+    : undefined;
   return {
     name: doc.name, version: doc.version, integrity,
     tarball: sameOrigin(registry, doc.dist?.tarball, "tarball"),
     ...(doc.dist?.attestations?.url !== undefined &&
       { attestationsUrl: sameOrigin(registry, doc.dist.attestations.url, "attestations") }),
+    ...(superagent && { superagent }),
   };
+}
+
+function checkDocCompatibility(doc: VersionDoc, currentWorker: string):
+  | { ok: true }
+  | { ok: false; required: { minWorkerVersion?: string; apiVersion?: number }; message: string } {
+  const block = doc.superagent;
+  if (!block) return { ok: true };
+  if (typeof block.apiVersion === "number" && block.apiVersion !== PLUGIN_API_VERSION) {
+    const apiVersion = Number.isInteger(block.apiVersion) && block.apiVersion > 0 ? block.apiVersion : undefined;
+    return {
+      ok: false,
+      required: apiVersion !== undefined ? { apiVersion } : {},
+      message: `${doc.name}@${doc.version} 要求插件 API v${block.apiVersion}（当前 Worker 为 v${PLUGIN_API_VERSION}），请先同步升级中心本体和 Worker`,
+    };
+  }
+  if (typeof block.minWorkerVersion === "string" && isExactVersion(block.minWorkerVersion) &&
+      !satisfiesMinVersion(currentWorker, block.minWorkerVersion)) {
+    return {
+      ok: false,
+      required: { minWorkerVersion: block.minWorkerVersion },
+      message: `${doc.name}@${doc.version} 要求 Worker >= ${block.minWorkerVersion}（当前为 ${currentWorker}），请先同步升级中心本体和 Worker`,
+    };
+  }
+  return { ok: true };
+}
+
+function formatHeldBackError(name: string, heldBack: HeldBackUpgrade, currentWorker: string): PluginCompatibilityError {
+  const requirement = heldBack.minWorkerVersion
+    ? `要求 Worker >= ${heldBack.minWorkerVersion}（当前为 ${currentWorker}）`
+    : heldBack.apiVersion !== undefined
+      ? `要求插件 API v${heldBack.apiVersion}（当前 Worker 为 v${PLUGIN_API_VERSION}）`
+      : `与当前 Worker（${currentWorker}）不兼容`;
+  return new PluginCompatibilityError(
+    `未找到当前 Worker 支持的 ${name} 版本；最新版本 ${heldBack.latestVersion} ${requirement}，请先同步升级中心本体和 Worker`,
+    {
+      ...(heldBack.minWorkerVersion && { minWorkerVersion: heldBack.minWorkerVersion }),
+      ...(heldBack.apiVersion !== undefined && { apiVersion: heldBack.apiVersion }),
+    },
+  );
+}
+
+async function resolveVersion(registry: string, spec: NpmSpec, headers?: Record<string, string>): Promise<VersionDoc> {
+  const encoded = encodePackageName(spec.name);
+  const raw = await fetchJson(`${registry}/${encoded}/${spec.version ?? "latest"}`, headers ? { headers } : undefined);
+  return parseVersionDoc(registry, spec.name, raw, spec.version);
+}
+
+async function fetchCompatibleCandidates(
+  registry: string, name: string, latestDoc: VersionDoc, currentWorker: string, headers?: Record<string, string>,
+): Promise<VersionDoc[]> {
+  const encoded = encodePackageName(name);
+  const packument = await fetchJson(`${registry}/${encoded}`, headers ? { headers } : undefined) as {
+    versions?: Record<string, unknown>;
+  } | null;
+  const versions = packument?.versions;
+  if (!versions || typeof versions !== "object" || Array.isArray(versions)) return [];
+  const entries = Object.entries(versions);
+  const hasAnySuperagent = entries.some(([, raw]) => {
+    const block = (raw as { superagent?: unknown } | null)?.superagent;
+    return Boolean(block && typeof block === "object" && !Array.isArray(block));
+  });
+  const latestIsPre = isPrerelease(latestDoc.version);
+  const candidates: VersionDoc[] = [];
+  for (const [ver, raw] of entries) {
+    if (!isExactVersion(ver) || ver === latestDoc.version) continue;
+    if (compareSemver(ver, latestDoc.version) >= 0) continue;
+    if (!latestIsPre && isPrerelease(ver)) continue;
+    let doc: VersionDoc;
+    try {
+      doc = parseVersionDoc(registry, name, raw, ver);
+    } catch {
+      continue;
+    }
+    if (hasAnySuperagent && !doc.superagent) continue;
+    if (!checkDocCompatibility(doc, currentWorker).ok) continue;
+    candidates.push(doc);
+  }
+  candidates.sort((a, b) => compareSemver(b.version, a.version));
+  return candidates;
 }
 
 function purl(name: string, version: string): string {
@@ -327,6 +447,8 @@ function sameRepository(a: string, b: string): boolean {
 }
 
 export interface InstallOptions {
+  /** Validate ownership before replacing the installed package record. */
+  beforeInstall?(id: string): void;
   stateDir: string;
   registry?: string;
   /** Third-party packages are refused unless the caller is the user's own console request. */
@@ -335,10 +457,16 @@ export interface InstallOptions {
   headers?: Record<string, string>;
   /** Dev builds only: allow installing official plugins from the center dev registry without npm provenance. */
   allowDevUnverified?: boolean;
+  /** Override current Worker version for compatibility checks (defaults to build-info workerVersion()). */
+  workerVersion?: string;
 }
 
+const MAX_COMPAT_FALLBACK_ATTEMPTS = 8;
+
 /** Download, verify and unpack one plugin package. Returns the recorded install. */
-export async function installPlugin(spec: NpmSpec, options: InstallOptions): Promise<InstalledPlugin & { unchanged?: boolean }> {
+export async function installPlugin(
+  spec: NpmSpec, options: InstallOptions,
+): Promise<InstalledPlugin & { unchanged?: boolean; heldBack?: HeldBackUpgrade }> {
   if (!isNpmPackageName(spec.name) || (spec.version !== undefined && !isExactVersion(spec.version))) {
     throw new Error(`invalid package reference ${formatNpmSpec(spec)}`);
   }
@@ -346,81 +474,142 @@ export async function installPlugin(spec: NpmSpec, options: InstallOptions): Pro
   const official = officialByPackage(spec.name);
   if (!official && !options.allowThirdParty) throw new Error(`${spec.name} is not an official plugin`);
 
+  const currentWorker = options.workerVersion ?? workerVersion();
   const devUnverified = (typeof __SUPERAGENT_DEV_BUILD__ === "undefined" ? isDevBuild() : __SUPERAGENT_DEV_BUILD__)
     ? Boolean(options.allowDevUnverified)
     : false;
-  const doc = await resolveVersion(registry, spec, options.headers);
-  const repository = devUnverified ? null : await provenanceRepository(doc, options.headers);
-  if (!devUnverified && official && (!repository || !sameRepository(repository, official.repository))) {
-    throw new Error(repository
-      ? `${doc.name}@${doc.version} was built from ${repository}, not ${official.repository}; refusing to install`
-      : `${doc.name}@${doc.version} has no npm provenance; official plugins must be published with provenance`);
-  }
-
   const root = pluginsDir(options.stateDir);
   const expectedKind: PluginSource["kind"] = devUnverified ? "dev" : (official ? "official" : "third-party");
-  const currentState = readInstalled(options.stateDir);
-  const existing = currentState.plugins.find(entry => entry.package === doc.name);
-  if (existing && existing.version === doc.version && existing.integrity === doc.integrity &&
-      existing.source.kind === expectedKind && existsSync(path.join(root, existing.dir, "package.json"))) {
-    return { ...existing, unchanged: true };
-  }
 
-  const tarball = await fetchBytes(doc.tarball, TARBALL_MAX_BYTES, {
-    ...(options.headers && { headers: options.headers }),
-    allowHttpsRedirect: !options.headers,
-  });
-  const actual = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
-  if (actual !== doc.integrity) throw new Error(`${doc.name}@${doc.version}: downloaded tarball does not match the registry integrity`);
-
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const staging = path.join(root, `.staging-${randomUUID()}`);
-  try {
-    extractTarball(tarball, staging);
-    const packageJson = JSON.parse(readFileSync(path.join(staging, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
-    if (packageJson.name !== doc.name || packageJson.version !== doc.version) {
-      throw new Error("package.json inside the tarball does not match the registry");
-    }
-    const manifest = readManifest(packageJson);
-    if (!existsSync(path.join(staging, manifest.entry))) throw new Error(`plugin entry ${manifest.entry} is missing from the package`);
-    if (official && manifest.id !== official.id) throw new Error(`${doc.name} declares plugin id ${manifest.id}, expected ${official.id}`);
-    if (!official && officialById(manifest.id)) {
-      throw new Error(`third-party package ${doc.name} claims the official plugin id ${manifest.id}`);
+  const installResolvedDoc = async (
+    doc: VersionDoc, heldBack?: HeldBackUpgrade,
+  ): Promise<InstalledPlugin & { unchanged?: boolean; heldBack?: HeldBackUpgrade }> => {
+    const repository = devUnverified ? null : await provenanceRepository(doc, options.headers);
+    if (!devUnverified && official && (!repository || !sameRepository(repository, official.repository))) {
+      throw new Error(repository
+        ? `${doc.name}@${doc.version} was built from ${repository}, not ${official.repository}; refusing to install`
+        : `${doc.name}@${doc.version} has no npm provenance; official plugins must be published with provenance`);
     }
 
-    const dependencies = await installDependencies(registry, manifest.dependencies ?? {}, staging, options.headers);
+    const currentState = readInstalled(options.stateDir);
+    const existing = currentState.plugins.find(entry => entry.package === doc.name);
+    if (existing && existing.version === doc.version && existing.integrity === doc.integrity &&
+        existing.source.kind === expectedKind && existsSync(path.join(root, existing.dir, "package.json"))) {
+      return { ...existing, unchanged: true, ...(heldBack && { heldBack }) };
+    }
 
-    const state = readInstalled(options.stateDir);
-    const clash = state.plugins.find(entry => entry.id === manifest.id && entry.package !== doc.name);
-    if (clash) throw new Error(`plugin id ${manifest.id} is already provided by ${clash.package}; uninstall it first`);
-
-    const dir = path.join(manifest.id, `${doc.version}-${doc.integrity.slice(7, 19).replace(/[^A-Za-z0-9]/g, "_")}`);
-    const target = path.join(root, dir);
-    rmSync(target, { recursive: true, force: true });
-    mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    renameSync(staging, target);
-
-    const record: InstalledPlugin = {
-      id: manifest.id, package: doc.name, version: doc.version, integrity: doc.integrity, dir, manifest,
-      ...(dependencies.length > 0 && { dependencies }),
-      source: {
-        kind: expectedKind, package: doc.name, version: doc.version,
-        ...(repository && { repository }),
-      },
-      installedAt: new Date().toISOString(),
-    };
-    const previous = state.plugins.find(entry => entry.id === manifest.id);
-    writeInstalled(options.stateDir, {
-      plugins: [...state.plugins.filter(entry => entry.id !== manifest.id), record],
-      removed: state.removed.filter(id => id !== manifest.id),
+    const tarball = await fetchBytes(doc.tarball, TARBALL_MAX_BYTES, {
+      ...(options.headers && { headers: options.headers }),
+      allowHttpsRedirect: !options.headers,
     });
-    // The old version's files stay until the next start: a running Worker may
-    // still have its modules loaded.
-    if (previous && previous.dir !== dir) scheduleRemoval(options.stateDir, previous.dir);
-    return record;
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
+    const actual = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
+    if (actual !== doc.integrity) throw new Error(`${doc.name}@${doc.version}: downloaded tarball does not match the registry integrity`);
+
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    const staging = path.join(root, `.staging-${randomUUID()}`);
+    try {
+      extractTarball(tarball, staging);
+      const packageJson = JSON.parse(readFileSync(path.join(staging, "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+      if (packageJson.name !== doc.name || packageJson.version !== doc.version) {
+        throw new Error("package.json inside the tarball does not match the registry");
+      }
+      const manifest = readManifest(packageJson, { workerVersion: currentWorker });
+      if (!existsSync(path.join(staging, manifest.entry))) throw new Error(`plugin entry ${manifest.entry} is missing from the package`);
+      if (official && manifest.id !== official.id) throw new Error(`${doc.name} declares plugin id ${manifest.id}, expected ${official.id}`);
+      if (!official && officialById(manifest.id)) {
+        throw new Error(`third-party package ${doc.name} claims the official plugin id ${manifest.id}`);
+      }
+
+      const dependencies = await installDependencies(registry, manifest.dependencies ?? {}, staging, options.headers);
+
+      const state = readInstalled(options.stateDir);
+      options.beforeInstall?.(manifest.id);
+      const clash = state.plugins.find(entry => entry.id === manifest.id && entry.package !== doc.name);
+      if (clash) throw new Error(`plugin id ${manifest.id} is already provided by ${clash.package}; uninstall it first`);
+
+      const dir = path.join(manifest.id, `${doc.version}-${doc.integrity.slice(7, 19).replace(/[^A-Za-z0-9]/g, "_")}`);
+      const target = path.join(root, dir);
+      rmSync(target, { recursive: true, force: true });
+      mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      renameSync(staging, target);
+
+      const record: InstalledPlugin = {
+        id: manifest.id, package: doc.name, version: doc.version, integrity: doc.integrity, dir, manifest,
+        ...(dependencies.length > 0 && { dependencies }),
+        source: {
+          kind: expectedKind, package: doc.name, version: doc.version,
+          ...(repository && { repository }),
+        },
+        installedAt: new Date().toISOString(),
+      };
+      const previous = state.plugins.find(entry => entry.id === manifest.id);
+      writeInstalled(options.stateDir, {
+        plugins: [...state.plugins.filter(entry => entry.id !== manifest.id), record],
+        removed: state.removed.filter(id => id !== manifest.id),
+      });
+      // The old version's files stay until the next start: a running Worker may
+      // still have its modules loaded.
+      if (previous && previous.dir !== dir) scheduleRemoval(options.stateDir, previous.dir);
+      return { ...record, ...(heldBack && { heldBack }) };
+    } finally {
+      rmSync(staging, { recursive: true, force: true });
+    }
+  };
+
+  // Case 1: explicit pinned version — fail fast without falling back.
+  if (spec.version !== undefined) {
+    const doc = await resolveVersion(registry, spec, options.headers);
+    const compat = checkDocCompatibility(doc, currentWorker);
+    if (!compat.ok) throw new PluginCompatibilityError(compat.message, compat.required);
+    return await installResolvedDoc(doc);
   }
+
+  // Case 2: one-click install / upgrade — select the newest compatible version.
+  const latestDoc = await resolveVersion(registry, spec, options.headers);
+  const latestCheck = checkDocCompatibility(latestDoc, currentWorker);
+  let heldBack: HeldBackUpgrade;
+  if (latestCheck.ok) {
+    try {
+      return await installResolvedDoc(latestDoc);
+    } catch (err) {
+      if (!(err instanceof PluginCompatibilityError)) throw err;
+      heldBack = { latestVersion: latestDoc.version, ...err.required };
+    }
+  } else {
+    heldBack = { latestVersion: latestDoc.version, ...latestCheck.required };
+  }
+
+  let candidates: VersionDoc[] = [];
+  try {
+    candidates = await fetchCompatibleCandidates(registry, spec.name, latestDoc, currentWorker, options.headers);
+  } catch {
+    throw formatHeldBackError(spec.name, heldBack, currentWorker);
+  }
+  if (!candidates.length) {
+    throw formatHeldBackError(spec.name, heldBack, currentWorker);
+  }
+
+  // Never downgrade an already-installed compatible version that is newer than the candidate.
+  const existing = readInstalled(options.stateDir).plugins.find(entry => entry.package === spec.name);
+  if (existing && existsSync(path.join(root, existing.dir, "package.json"))) {
+    let existingCompat = false;
+    try {
+      readManifest({ superagent: existing.manifest }, { workerVersion: currentWorker });
+      existingCompat = true;
+    } catch { /* installed version is incompatible; allow switching to candidate */ }
+    if (existingCompat && compareSemver(candidates[0].version, existing.version) < 0) {
+      return { ...existing, unchanged: true, heldBack };
+    }
+  }
+
+  for (const candidate of candidates.slice(0, MAX_COMPAT_FALLBACK_ATTEMPTS)) {
+    try {
+      return await installResolvedDoc(candidate, heldBack);
+    } catch (err) {
+      if (!(err instanceof PluginCompatibilityError)) throw err;
+    }
+  }
+  throw formatHeldBackError(spec.name, heldBack, currentWorker);
 }
 
 /**

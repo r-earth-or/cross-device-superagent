@@ -11,9 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import test from "node:test";
-import { parseNpmSpec } from "../dist/shared/npm-spec.js";
+import { compareSemver, parseNpmSpec, satisfiesMinVersion } from "../dist/shared/npm-spec.js";
 import { extractTarball } from "../dist/worker/tar.js";
-import { collectGarbage, installPlugin, readInstalled, uninstallPlugin } from "../dist/worker/plugin-install.js";
+import { collectGarbage, installPlugin, PluginCompatibilityError, readInstalled, readManifest, uninstallPlugin } from "../dist/worker/plugin-install.js";
 import { loadWorkerPlugins } from "../dist/worker/plugins.js";
 import { CenterStore } from "../dist/center/store.js";
 import { attachWorkerSockets } from "../dist/center/worker-ws.js";
@@ -65,10 +65,10 @@ export function createWorkerPlugin(host) {
 }
 `;
 
-function pluginPackage(name, version, { id, dependencies, entrySource } = {}) {
+function pluginPackage(name, version, { id, apiVersion = 1, minWorkerVersion, dependencies, entrySource } = {}) {
   const pkg = {
     name, version, type: "module",
-    superagent: { apiVersion: 1, id, entry: "dist/plugin.js" },
+    superagent: { apiVersion, ...(minWorkerVersion !== undefined && { minWorkerVersion }), id, entry: "dist/plugin.js" },
     ...(dependencies && { dependencies }),
   };
   return tarball([
@@ -102,7 +102,8 @@ async function fakeRegistry() {
   const packages = new Map(); // `${name}@${version}` -> { bytes, repository?, servedBytes? }
   const latest = new Map();
   const server = createServer((req, res) => {
-    const url = decodeURIComponent(req.url);
+    const rawPath = (req.url ?? "/").split("?")[0];
+    const url = decodeURIComponent(rawPath);
     const send = (status, body) => {
       res.writeHead(status, { "content-type": Buffer.isBuffer(body) ? "application/octet-stream" : "application/json" });
       res.end(Buffer.isBuffer(body) ? body : JSON.stringify(body));
@@ -117,6 +118,31 @@ async function fakeRegistry() {
       const entry = packages.get(`${match[1]}@${match[2]}`);
       return entry?.repository ? send(200, attestation(match[1], match[2], entry.bytes, entry.repository)) : send(404, {});
     }
+    const segs = rawPath.split("/").filter(Boolean);
+    const firstDecoded = segs[0] ? decodeURIComponent(segs[0]) : "";
+    const isPackument = segs.length === 1 || (segs.length === 2 && firstDecoded.startsWith("@") && !firstDecoded.includes("/"));
+    if (isPackument) {
+      const pkgName = segs.map(decodeURIComponent).join("/");
+      const matching = [...packages.entries()].filter(([key]) => key.startsWith(`${pkgName}@`));
+      if (matching.length > 0) {
+        const origin = `http://127.0.0.1:${server.address().port}`;
+        const versions = {};
+        for (const [key, entry] of matching) {
+          const version = key.slice(pkgName.length + 1);
+          versions[version] = {
+            name: pkgName, version,
+            ...(entry.superagent && { superagent: entry.superagent }),
+            dist: {
+              tarball: `${origin}/-/tarball/${pkgName}@${version}`,
+              integrity: integrity(entry.bytes),
+              ...(entry.repository && { attestations: { url: `${origin}/-/npm/v1/attestations/${pkgName}@${version}` } }),
+            },
+          };
+        }
+        return send(200, { name: pkgName, "dist-tags": { latest: latest.get(pkgName) }, versions });
+      }
+      return send(404, {});
+    }
     match = url.match(/^\/(.+)\/([^/]+)$/);
     if (match) {
       const version = match[2] === "latest" ? latest.get(match[1]) : match[2];
@@ -125,6 +151,7 @@ async function fakeRegistry() {
       const origin = `http://127.0.0.1:${server.address().port}`;
       return send(200, {
         name: match[1], version,
+        ...(entry.superagent && { superagent: entry.superagent }),
         dist: {
           tarball: `${origin}/-/tarball/${match[1]}@${version}`,
           integrity: integrity(entry.bytes),
@@ -418,5 +445,113 @@ test("tarball download follows safe https redirects (npmmirror) and blocks http 
   await assert.rejects(
     installPlugin({ name: "downgrade-pkg" }, { stateDir, registry: "https://registry.npmmirror.com", allowThirdParty: true }),
     /refusing non-HTTPS redirect/,
+  );
+});
+
+test("semver comparison and minWorkerVersion manifest validation", () => {
+  assert.ok(compareSemver("0.2.0", "0.2.0") === 0);
+  assert.ok(compareSemver("0.2.0+build.1", "0.2.0+build.2") === 0);
+  assert.ok(compareSemver("0.2.1", "0.2.0") > 0);
+  assert.ok(compareSemver("0.10.0", "0.2.9") > 0);
+  assert.ok(compareSemver("1.0.0-alpha.1", "1.0.0-alpha.2") < 0);
+  assert.ok(compareSemver("1.0.0-alpha.1", "1.0.0-alpha.beta") < 0);
+  assert.ok(compareSemver("1.0.0-rc.1", "1.0.0") < 0);
+  assert.equal(satisfiesMinVersion("dev", "9.9.9"), true);
+  assert.equal(satisfiesMinVersion("0.2.0", "0.2.0"), true);
+  assert.equal(satisfiesMinVersion("0.1.9", "0.2.0"), false);
+
+  const base = { apiVersion: 1, id: "sample", entry: "dist/plugin.js" };
+  assert.equal(readManifest({ superagent: { ...base, minWorkerVersion: "0.2.0" } }, { workerVersion: "0.2.0" }).minWorkerVersion, "0.2.0");
+  assert.throws(() => readManifest({ superagent: { ...base, minWorkerVersion: "^0.2.0" } }, { workerVersion: "0.2.0" }), /invalid minWorkerVersion/);
+  assert.throws(
+    () => readManifest({ superagent: { ...base, minWorkerVersion: "0.3.0" } }, { workerVersion: "0.2.0" }),
+    err => err instanceof PluginCompatibilityError && err.required.minWorkerVersion === "0.3.0" && /同步升级中心本体和 Worker/.test(err.message),
+  );
+  assert.throws(
+    () => readManifest({ superagent: { ...base, apiVersion: 2 } }, { workerVersion: "0.2.0" }),
+    err => err instanceof PluginCompatibilityError && err.required.apiVersion === 2 && /同步升级中心本体和 Worker/.test(err.message),
+  );
+});
+
+test("one-click upgrade selects highest compatible version, reports heldBack, never downgrades, and verifies provenance", async t => {
+  const stateDir = tempState(t);
+  const registry = await fakeRegistry();
+  t.after(() => registry.close());
+  const options = { stateDir, registry: registry.url, allowThirdParty: true, workerVersion: "0.2.0" };
+
+  const pub = (name, ver, opts = {}) => {
+    const { apiVersion = 1, minWorkerVersion, id = "compat-plugin", omitMeta = false, repository } = opts;
+    const superagent = omitMeta ? undefined : { apiVersion, ...(minWorkerVersion !== undefined && { minWorkerVersion }), id, entry: "dist/plugin.js" };
+    registry.publish(name, ver, pluginPackage(name, ver, { id, apiVersion, minWorkerVersion }), {
+      ...(superagent && { superagent }),
+      ...(repository && { repository }),
+    });
+  };
+
+  pub("compat-plugin", "1.0.0", { minWorkerVersion: "0.1.0" });
+  const initial = await installPlugin({ name: "compat-plugin" }, options);
+  assert.equal(initial.version, "1.0.0");
+  assert.equal(initial.heldBack, undefined);
+
+  pub("compat-plugin", "1.5.0", { minWorkerVersion: "0.2.0" });
+  pub("compat-plugin", "1.5.1-rc.1", { minWorkerVersion: "0.2.0" });
+  pub("compat-plugin", "1.6.0", { minWorkerVersion: "0.2.5" });
+  pub("compat-plugin", "2.0.0", { minWorkerVersion: "0.3.0" });
+
+  // Explicit pinned install requiring newer Worker fails fast without touching installed.json.
+  await assert.rejects(
+    installPlugin({ name: "compat-plugin", version: "2.0.0" }, options),
+    err => err instanceof PluginCompatibilityError && /0\.3\.0/.test(err.message) && /同步升级中心本体和 Worker/.test(err.message),
+  );
+  assert.equal(readInstalled(stateDir).plugins[0].version, "1.0.0");
+
+  // One-click upgrade jumps to 1.5.0 (skips prerelease 1.5.1-rc.1, 1.6.0, and 2.0.0) and reports heldBack.
+  const upgraded = await installPlugin({ name: "compat-plugin" }, options);
+  assert.equal(upgraded.version, "1.5.0");
+  assert.equal(upgraded.unchanged, undefined);
+  assert.deepEqual(upgraded.heldBack, { latestVersion: "2.0.0", minWorkerVersion: "0.3.0" });
+
+  // Re-running one-click upgrade on 1.5.0 reports unchanged + heldBack.
+  const again = await installPlugin({ name: "compat-plugin" }, options);
+  assert.equal(again.version, "1.5.0");
+  assert.equal(again.unchanged, true);
+  assert.deepEqual(again.heldBack, { latestVersion: "2.0.0", minWorkerVersion: "0.3.0" });
+
+  // Never downgrade an already-installed higher compatible version.
+  const state2 = tempState(t);
+  pub("no-down", "1.0.0", { id: "no-down", minWorkerVersion: "0.1.0" });
+  pub("no-down", "1.4.0", { id: "no-down", minWorkerVersion: "0.2.0" });
+  await installPlugin({ name: "no-down", version: "1.4.0" }, { ...options, stateDir: state2 });
+  // Latest becomes incompatible 2.0.0 and 1.4.0 is marked incompatible in metadata (so only 1.0.0 is returned as candidate).
+  pub("no-down", "1.4.0", { id: "no-down", minWorkerVersion: "0.2.0", omitMeta: true });
+  pub("no-down", "2.0.0", { id: "no-down", minWorkerVersion: "0.3.0" });
+  const kept = await installPlugin({ name: "no-down" }, { ...options, stateDir: state2 });
+  assert.equal(kept.version, "1.4.0");
+  assert.equal(kept.unchanged, true);
+  assert.deepEqual(kept.heldBack, { latestVersion: "2.0.0", minWorkerVersion: "0.3.0" });
+
+  // Fallback still works when /latest omits superagent metadata and incompatibility is discovered in tarball.
+  const state3 = tempState(t);
+  pub("late-meta", "1.2.0", { id: "late-meta", minWorkerVersion: "0.2.0", omitMeta: true });
+  pub("late-meta", "2.0.0", { id: "late-meta", minWorkerVersion: "0.9.0", omitMeta: true });
+  const fellBack = await installPlugin({ name: "late-meta" }, { ...options, stateDir: state3 });
+  assert.equal(fellBack.version, "1.2.0");
+  assert.deepEqual(fellBack.heldBack, { latestVersion: "2.0.0", minWorkerVersion: "0.9.0" });
+
+  // Official plugin provenance is still strictly enforced during compatible fallback.
+  const state4 = tempState(t);
+  pub(OFFICIAL, "1.0.0", { id: "claude-code", minWorkerVersion: "0.2.0" }); // missing provenance
+  pub(OFFICIAL, "2.0.0", { id: "claude-code", minWorkerVersion: "0.3.0", repository: OFFICIAL_REPO });
+  await assert.rejects(
+    installPlugin({ name: OFFICIAL }, { stateDir: state4, registry: registry.url, allowThirdParty: false, workerVersion: "0.2.0" }),
+    /has no npm provenance/,
+  );
+
+  // When no compatible version exists, fails with clear prompt to upgrade core & Worker.
+  const state5 = tempState(t);
+  pub("too-new", "2.0.0", { id: "too-new", minWorkerVersion: "0.5.0" });
+  await assert.rejects(
+    installPlugin({ name: "too-new" }, { ...options, stateDir: state5 }),
+    err => err instanceof PluginCompatibilityError && /2\.0\.0/.test(err.message) && /0\.5\.0/.test(err.message) && /同步升级中心本体和 Worker/.test(err.message),
   );
 });

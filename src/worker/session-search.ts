@@ -27,6 +27,7 @@ async function extract(source: SessionContextProvider, workspace: string, id: st
   }
   if (!text.transcript) {
     try {
+      if (!source.read) throw new Error("session replay unavailable");
       const tail = await source.read(workspace, id, { tail: true, limitBytes: 32_768 });
       if (tail.sessionId !== id || tail.workspace !== workspace) throw new Error("mismatched transcript");
       text.transcript = tail.excerpt;

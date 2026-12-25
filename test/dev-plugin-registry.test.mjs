@@ -152,8 +152,15 @@ export function createWorkerPlugin() {
     assert.equal(codexMeta.status, 200);
     const codexDoc = await codexMeta.json();
     assert.equal(codexDoc.name, "@cross-device-superagent/codex-worker-context");
+    assert.equal(codexDoc.superagent?.id, "codex");
+    assert.equal(codexDoc.superagent?.minWorkerVersion, "0.2.0");
     assert.match(codexDoc.dist.integrity, /^sha512-/);
     assert.equal(new URL(codexDoc.dist.tarball).origin, origin);
+    const codexPackRes = await fetch(`${origin}${DEV_PLUGIN_REGISTRY_PATH}/@cross-device-superagent%2Fcodex-worker-context`, { headers: auth });
+    assert.equal(codexPackRes.status, 200);
+    const codexPack = await codexPackRes.json();
+    assert.equal(codexPack["dist-tags"]?.latest, codexDoc.version);
+    assert.equal(codexPack.versions?.[codexDoc.version]?.superagent?.minWorkerVersion, "0.2.0");
     const codexTgz = await fetch(codexDoc.dist.tarball, { headers: auth });
     assert.equal(codexTgz.status, 200);
     assert.ok((await codexTgz.arrayBuffer()).byteLength > 100);

@@ -124,15 +124,35 @@ export async function inspectProjectDocs(
   };
 }
 
+function canReadSessions(plugin: { providerId?: string; capabilities: string[] }): boolean {
+  return !plugin.providerId || plugin.capabilities.includes("session_read");
+}
+
+function readableSessionPlugins(store: CenterStore, workerId: string, workspace: string) {
+  const plugins = store.getWorker(workerId)?.plugins ?? [];
+  return plugins.filter(p => !store.isPluginDisabled(workerId, p.id) &&
+    p.capabilities.includes("context") &&
+    canReadSessions(p) &&
+    p.contexts?.some(c => c.path === workspace && c.readable));
+}
+
 export async function inspectListSessions(
   deps: EdgeInspectDeps,
   workerId: string,
   workspace: string,
 ): Promise<SessionListResult["sessions"]> {
-  const body = await deps.queryContext(workerId, { kind: "list_sessions", workspace });
+  const plugins = deps.store.getWorker(workerId)?.plugins ?? [];
+  const enabledContext = plugins.filter(p => !deps.store.isPluginDisabled(workerId, p.id) && p.capabilities.includes("context"));
+  const readable = readableSessionPlugins(deps.store, workerId, workspace);
+  const readableIds = new Set(readable.map(p => p.id));
+  if (!readableIds.size) return [];
+  const allReadable = enabledContext.every(p => readableIds.has(p.id));
+  const body = await deps.queryContext(workerId, {
+    kind: "list_sessions", workspace, ...(!allReadable && { pluginIds: [...readableIds] }),
+  });
   if ("error" in body) throw new Error(body.error);
   if (!("sessions" in body)) throw new Error("unexpected list_sessions response");
-  return body.sessions;
+  return body.sessions.filter(entry => readableIds.has(entry.pluginId));
 }
 
 export async function inspectSessionOutline(
@@ -142,6 +162,15 @@ export async function inspectSessionOutline(
   sessionId: string,
   pluginId?: string,
 ): Promise<SessionOutline> {
+  if (pluginId) {
+    const plugins = deps.store.getWorker(workerId)?.plugins ?? [];
+    const target = plugins.find(p => p.id === pluginId && !deps.store.isPluginDisabled(workerId, p.id) &&
+      p.capabilities.includes(INDEX_READ_CAPABILITY) &&
+      p.contexts?.some(c => c.path === workspace && c.readable));
+    if (!target) {
+      throw new Error(`plugin ${pluginId} does not support session outlines in this workspace`);
+    }
+  }
   const body = await deps.queryContext(workerId, {
     kind: "session_outline",
     workspace,
@@ -161,6 +190,16 @@ export async function inspectReadSession(
   limitBytes: number,
   pluginId?: string,
 ) {
+  const readable = readableSessionPlugins(deps.store, workerId, workspace);
+  if (pluginId) {
+    if (!readable.some(p => p.id === pluginId)) {
+      throw new Error(`plugin ${pluginId} does not support reading sessions in this workspace`);
+    }
+  } else if (readable.length === 0) {
+    throw new Error("no readable session plugin available in this workspace");
+  } else if (readable.length === 1) {
+    pluginId = readable[0].id;
+  }
   const body = await deps.queryContext(workerId, {
     kind: "read_session",
     workspace,

@@ -4,7 +4,7 @@
  * For one project (workspace) of one device the center starts an isolated
  * Pi session whose only tools read that project through the worker: the
  * directory tree, file search, file contents, the description files, and
- * the user's sessions of every harness (list, outline, content). The agent
+ * the user's readable plugin sessions (list, outline, content). The agent
  * looks around as much as it needs and finishes with one summary. No task is
  * created and no harness session is started on the device.
  *
@@ -137,7 +137,7 @@ export function summaryTools(deps: SummaryBuildDeps, workerId: string, workspace
     guarded({
       name: "project_list_sessions",
       label: "List the user's sessions",
-      description: "The user's recent sessions in this project, across every harness on the device (newest first). Sessions the system dispatched are left out.",
+      description: "The user's recent readable sessions in this project (newest first). Sessions the system dispatched are left out.",
       parameters: Type.Object({}, { additionalProperties: false }),
       async run() {
         const sessions = await inspectListSessions(deps, workerId, workspace);
@@ -240,7 +240,8 @@ export class ProjectSummaryBuilder {
     const tools = summaryTools(this.deps, workerId, workspace, text => { finished = text; });
     const deviceName = store.getDeviceName(workerId) ?? store.getWorker(workerId)?.hostname ?? workerId;
     const harnesses = (store.getWorker(workerId)?.plugins ?? [])
-      .filter(plugin => plugin.contexts?.some(context => context.path === workspace)).map(plugin => plugin.id);
+      .filter(plugin => !store.isPluginDisabled(workerId, plugin.id) &&
+        plugin.contexts?.some(context => context.path === workspace)).map(plugin => plugin.id);
     const kickoff = [
       `设备：${deviceName}（workerId: ${workerId}）`,
       `项目：${workspace}`,

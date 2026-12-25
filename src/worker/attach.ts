@@ -28,6 +28,10 @@ export async function attachMain(args: string[]): Promise<number> {
     process.stderr.write("attach: unknown binding\n");
     return 1;
   }
+  if (binding.providerId) {
+    process.stderr.write("attach: provider sessions do not support interactive attach\n");
+    return 1;
+  }
 
   // Compare canonical workspaces with symlinks resolved on both sides: a
   // binding recorded against a directory that no longer resolves to the
@@ -69,6 +73,7 @@ export async function attachMain(args: string[]): Promise<number> {
 
   try {
     const plugin = await loadWorkerPlugin(config, binding.pluginId);
+    if (!plugin.attach) throw new Error("this harness does not support interactive attach");
     const code = await plugin.attach({
       workspace: bindingReal,
       taskId: binding.taskId,

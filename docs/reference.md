@@ -10,7 +10,7 @@
 
 主 Agent 在一个根任务中安排并行或有依赖的子任务。Worker 主动连接中心，中心通过 WebSocket 推送已入库的派工。用户回到 harness 原生会话补充要求后，主 Agent 能据此修订后续步骤。
 
-两个官方插件分别在独立仓库：[Claude Code 插件](https://github.com/r-earth-or/claude-code-worker-context)和 [Codex 插件](https://github.com/r-earth-or/codex-worker-context)。
+[Claude Code](https://github.com/r-earth-or/claude-code-worker-context)、[Codex](https://github.com/r-earth-or/codex-worker-context) 和 [Antigravity CLI](https://github.com/r-earth-or/agy-worker-context) 使用专属插件。通用 ACP 插件 `@cross-device-superagent/acp-worker-context` 在独立仓库维护，一个包可接入多个本机助手。
 
 ## Web 工作台与任务 watcher
 
@@ -41,6 +41,14 @@
 - **开发**：`SUPERAGENT_PLUGIN_PATHS`（按系统路径分隔符分隔）指向本地插件目录，这些插件最先加载，并标为「本地开发」。`SUPERAGENT_NPM_REGISTRY` 可换成镜像 registry。非官方插件可通过 `SUPERAGENT_PLUGIN_<ID>_BIN` / `_MODEL` 收到可执行文件和模型设置。
 - 已知限制：来源证明的签名由 npm registry 在发布时校验，Worker 信任 registry（HTTPS），再核对证明里的包名、版本、摘要和仓库，不在本机重新做完整的 Sigstore 签名验证。
 
+**ACP 接入**　首次部署需升级中心与 Worker。通过「设备 → 插件与版本」安装 ACP，再逐个接入助手。加载插件时探测 PATH、常见 npm/NVM 全局目录和 Worker 状态目录的 `acp-agents.json`，探测不会启动助手。ACP 总开关开启时，已接入的助手在 Worker 重启或插件更新后重新握手。关闭总开关会停止加载其下的助手，并保存每个助手的接入选择。任务运行中无法关闭总开关。默认预设包括 DSH、OpenCode、Gemini CLI、Kimi CLI、Qwen Code、Devin、Grok Build，以及 WorkBuddy、Cline、GitHub Copilot、Qoder、Goose 等 ACP 注册表助手。ACP 0.1.4 起不再列出 Codex，请直接使用 Codex 专属插件。检测到 Claude Code、Antigravity CLI 时只推荐专属插件。接入选择保存在 `provider-acp.json`，卸载会保留，断开可取消选择。新增 CLI 后重启 Worker 重新探测。
+
+总开关使用 `POST /console/plugins/:workerId/acp/disable` 和 `.../enable`，需要设备在线。单个助手的接入请求使用 `POST /console/plugins/:workerId/install`，请求体为 `{"providerId":"acp","agentId":"dsh","enabled":true}`，断开时将 `enabled` 改为 `false`。中心通过 `provider_set` 转发选择，只接受 Worker 上报的可选 ID。可执行文件及参数只能在 Worker 本机配置。改用专属插件前应断开同名助手，已有绑定不能跨插件直接续接。
+
+**多助手插件接口**　API v1 保留 `createWorkerPlugin(host)`。多助手包可改为导出 `createWorkerProvider(host)`，通过同步的 `discover()` 返回 `{id, label, appearance?}[]`，异步的 `open(id)` 返回该助手的 Worker 插件。包与候选项放在 `runtime.providers`，仅接入成功的助手进入 `plugins` 并带 `providerId`。派工、停用和会话使用助手 ID，更新与卸载使用包 ID。ACP SDK 和启动预设随插件升级，变更 Worker 接口或官方白名单仍需更新 Worker。
+
+**ACP 会话范围**　开启自动发现时，ACP 可从会话的 `cwd` 识别项目，也会复用已授权的工作区。通用 ACP 0.1.4 和 Antigravity CLI 插件 0.1.1 起，自动发现均跳过 `Documents/Codex` 及其子目录。显式配置的工作区仍然有效。各助手能否列出、回放、续接会话取决于握手结果。DSH 0.2.2-rc.5 的 ACP 接口返回 ID 和工作目录，支持列出及续接。ACP 插件 0.1.2 起从 DSH 本机日志补充标题、时间和对话，只读取已列出且目录与 ID 均匹配的会话。Codex 的非项目会话归组仍由 Codex 插件处理。
+
 **授权工作区**　Worker 的 `SUPERAGENT_WORKSPACE` 仍是主工作区。`SUPERAGENT_WORKSPACES` 可追加其他授权工作区，格式为 JSON 路径数组或逗号分隔列表。这些工作区以可读、可续的上下文来源声明给中心，会话浏览器只能访问已声明的工作区。
 
 **主 Agent 路由 + 任务 watcher**　主会话是用户唯一的对话对象和路由者：它只判断直接回答还是建立任务，从不自己规划步骤。每个 root 任务配一个持久的 watcher Pi 会话，从简报开始全权负责规划、派工、验收、续办和答复绑定会话；Worker 回报、执行结果和原生会话的反向同步（改口等）只进入 watcher。watcher 的提问、进展、完成或失败上报到主收件箱；对于 `question` 类上报，主 Agent 会先结合近期主对话（如用户说过「睡觉去了，明天早上看结果」「在开车」等）与 `MEMORY.md` 判断，能直接定下来的（或用户不方便时的非破坏性合理选择）可用 `superagent_route` 的 `answerQuestion`（带 `text`，以 `source: "router"` 记入任务对话）直接答复 watcher 而无需打扰用户，只有真正需要本人拍板时才用用户的语言转述。主 Agent 的上下文由代码保证不含 Worker 回报正文、结果摘要、证据与绑定细节。watcher 会话文件位于状态目录的 `pi-sessions/watchers/` 下，中心重启后复开同一文件；主收件箱持久化在 `router_events` 表中，重启后按顺序补处理。
@@ -58,7 +66,7 @@ watcher 初始化失败或连续两次未提交决定时，中心用新会话文
 
 | 选项 | Worker 环境变量 | 作用 |
 | --- | --- | --- |
-| 自动发现并安装助手插件 | `SUPERAGENT_AUTO_PLUGINS` | 探测 PATH 上的 harness（`claude`、`codex`），为找到的 harness 从 npm 下载对应的官方插件（见下文「插件来源与信任」），并声明它们已知的项目。关闭后不自动下载任何插件，只声明 `SUPERAGENT_WORKSPACE(S)`；插件在工作台设备设置里手动安装，或用 `SUPERAGENT_PLUGINS=claude-code,codex` 指定要安装的官方插件。 |
+| 自动发现助手已有项目 | `SUPERAGENT_AUTO_PLUGINS` | 启用专属插件和 ACP 的项目发现。关闭后只声明 `SUPERAGENT_WORKSPACE(S)` 配置的目录。插件需手动安装，Worker 启动时不会自动下载。 |
 | 部署后生成项目摘要 | 仅中心保存 | 设备首次注册后，中心为每个项目开一个隔离的 Agent 会话，只给它经 Worker 只读访问该项目的工具（目录、文件名搜索、读文件、说明文件 `project_docs`、各执行端的会话列表/概要/内容），由它自主探索后用 `project_finish` 提交不超过 120 字的项目摘要；中心派发的会话不可见，越出项目的路径被拒绝，单次最多 40 次工具调用。一个项目一份摘要，各执行端共用（`POST /console/devices/:id/summaries/refresh {workspace?}` 可重新生成）。设备本身只有用户备注，不再有生成的设备介绍。不建任务、不在设备上开会话。执行端插件没有 `index_read` 能力（不提供说明文件和会话概要）时，Agent 改读文件和会话内容。显示在项目卡片和会话浏览器顶部。 |
 | 继续对话后同步简报 | `SUPERAGENT_ALLOW_BRIEF` | 只针对本系统建立的任务：插件把简报约定写进派工的用户提示（随会话记录保存，直接 `claude --resume` 也有效）。用户之后直接在该会话里继续对话时，harness 每轮用本机 `report` 脚本提交 `session_brief`，中心交给该任务的 watcher 作为下一次决策的上下文（不单独唤醒），任务时间线显示为「会话简报」。关闭时 Worker 不注入约定并拒绝提交，中心也拒收。不使用钩子。 |
 

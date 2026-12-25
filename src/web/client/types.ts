@@ -239,6 +239,8 @@ export interface PluginContext {
   summary?: ProjectSummary;
   /** When the latest synced session of this project was updated. */
   lastSessionAt?: string;
+  /** Provider workspaces may be available for dispatch without any sessions. */
+  hasSessions?: boolean;
 }
 
 /** Accent color and icon (an image data URI) the worker declares for a harness. */
@@ -248,6 +250,7 @@ export interface PluginAppearance {
 }
 
 export interface CatalogPlugin {
+  providerId?: string;
   id: string;
   capabilities: string[];
   harness?: { name: string; label?: string; version?: string; model?: string };
@@ -336,6 +339,10 @@ export interface DeviceWorkerUpdate {
     version: string; build: string | null; node: string; platform: string; arch: string;
     updatable: boolean; reason?: string;
     devBuild?: boolean; pluginRegistry?: PluginRegistrySource;
+    providers?: Array<{
+      id: string; source: PluginSource; disabled?: boolean; appearance?: PluginAppearance;
+      agents: Array<{ id: string; label: string; enabled: boolean; dedicated: boolean; appearance?: PluginAppearance; error?: string }>;
+    }>;
   } | null;
   latest: { version: string; sha256: string } | null;
   /** null: not checked (auto check off and no fresh manual check, or unknown build). */

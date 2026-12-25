@@ -27,7 +27,7 @@ export const decisionSchema = Type.Object({
     pluginId: Type.Optional(Type.String()),
     dependsOn: Type.Array(Type.String()),
     resumeBindingId: Type.Optional(Type.String()),
-    nativeSessionId: Type.Optional(Type.String({ format: "uuid", description: "Existing native session from superagent_sessions, only for a reply with no binding on this task." })),
+    nativeSessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 128, description: "Existing native session from superagent_sessions, only for a reply with no binding on this task." })),
     attachments: Type.Optional(Type.Array(Type.String(), { maxItems: 8 })),
     brief: Type.Object({
       operation: Type.Union(WORK_OPERATIONS.map(operation => Type.Literal(operation))),

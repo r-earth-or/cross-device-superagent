@@ -113,16 +113,29 @@ export class SessionIndex {
     });
   }
 
-  /** The stored list of one workspace, newest first. */
+  /** Session ownership is independent of timestamps and workspace authorization. */
+  sessionWorkspaces(workerId: string): Map<string, Set<string>> {
+    const rows = this.db.prepare("SELECT DISTINCT plugin_id, workspace FROM session_index WHERE worker_id = ?")
+      .all(workerId) as Array<{ plugin_id: string; workspace: string }>;
+    const result = new Map<string, Set<string>>();
+    for (const { plugin_id, workspace } of rows) {
+      const paths = result.get(plugin_id) ?? new Set<string>();
+      paths.add(workspace);
+      result.set(plugin_id, paths);
+    }
+    return result;
+  }
+
   /** Each synced project's most recent session time. */
   lastActivity(workerId: string): Map<string, string> {
-    const rows = this.db.prepare("SELECT workspace, MAX(updated_at) AS at FROM session_index WHERE worker_id = ? GROUP BY workspace")
+    const rows = this.db.prepare("SELECT workspace, MAX(updated_at) AS at FROM session_index WHERE worker_id = ? AND updated_at <> 'unknown' GROUP BY workspace")
       .all(workerId) as Array<{ workspace: string; at: string }>;
     return new Map(rows.map(row => [String(row.workspace), String(row.at)]));
   }
 
+  /** The stored list of one workspace, newest first. */
   list(workerId: string, workspace: string): SessionListResult["sessions"] {
-    const rows = this.db.prepare(`SELECT * FROM session_index WHERE worker_id = ? AND workspace = ? ORDER BY updated_at DESC`)
+    const rows = this.db.prepare(`SELECT * FROM session_index WHERE worker_id = ? AND workspace = ? ORDER BY NULLIF(updated_at, 'unknown') DESC`)
       .all(workerId, workspace) as Record<string, unknown>[];
     return rows.map(row => ({
       sessionId: String(row.session_id),
@@ -188,7 +201,7 @@ function adoptWorkspaces(store: CenterStore, workerId: string, digest: SessionDi
     const workspaces = [...new Set(reported)].slice(0, MAX_CONTEXTS);
     const known = new Map((plugin.contexts ?? []).map(context => [context.path, context]));
     const contexts: PluginContext[] = workspaces.map(path => known.get(path) ??
-      { kind: "workspace", path, readable: true, resumable: true, writable: true });
+      { kind: "workspace", path, readable: true, resumable: plugin.capabilities.includes("resume"), writable: true });
     if (contexts.map(context => context.path).join("\n") !== (plugin.contexts ?? []).map(context => context.path).join("\n")) changed = true;
     return { ...plugin, contexts };
   });

@@ -2,7 +2,7 @@
    compiled module can be imported and unit-tested directly under Node. */
 
 import type {
-  HistoryMessage, MessageBody, OverviewTask, Question,
+  CatalogPlugin, HistoryMessage, MessageBody, OverviewTask, Question, SessionEntry,
   TaskDetail, TaskListEntry, WatcherInfo,
 } from "./types.js";
 
@@ -456,6 +456,13 @@ export function parseResourceUrl(raw: string): PreviewTarget | null {
   }
 
   return null;
+}
+
+/** Dedicated plugins declare projects themselves. Providers inherit all authorized paths. */
+export function showProjectHarness(plugin: CatalogPlugin, workspace: string, live?: SessionEntry[]): boolean {
+  if (!plugin.providerId) return true;
+  if (live) return live.some(session => session.pluginId === plugin.id);
+  return !!plugin.contexts?.some(context => context.path === workspace && context.hasSessions);
 }
 
 export function friendlyPluginName(pluginId: string, label?: string): string {

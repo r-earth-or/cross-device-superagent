@@ -1,5 +1,5 @@
 import type { CenterStore } from "../store.js";
-import { DISPATCH_ATTACHMENT_LIMIT, uuidSchema, type DispatchAttachment } from "../../protocol/index.js";
+import { DISPATCH_ATTACHMENT_LIMIT, nativeSessionIdSchema, type DispatchAttachment } from "../../protocol/index.js";
 import type { MessageAttachment } from "../../protocol/console.js";
 import { SESSION_APPEND_CAPABILITY } from "../../protocol/worker-ws.js";
 import { updateRootStatus } from "./graph-io.js";
@@ -83,7 +83,7 @@ export function normalizeStep(store: CenterStore, graph: Graph, input: StepInput
   if (input.brief.operation === "reply" && !input.resumeBindingId && !input.nativeSessionId) {
     throw new Error("reply requires a resumeBindingId or a nativeSessionId from superagent_sessions");
   }
-  if (input.nativeSessionId !== undefined && (!uuidSchema.safeParse(input.nativeSessionId).success ||
+  if (input.nativeSessionId !== undefined && (!nativeSessionIdSchema.safeParse(input.nativeSessionId).success ||
       input.resumeBindingId || !input.brief.workspace)) {
     throw new Error("a nativeSessionId requires an explicit workspace and no resumeBindingId");
   }

@@ -29,6 +29,58 @@ export function isExactVersion(version: string): boolean {
   return version.length <= 64 && VERSION_RE.test(version);
 }
 
+interface ParsedSemver {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+}
+
+function parseSemver(version: string): ParsedSemver {
+  if (!isExactVersion(version)) throw new Error(`invalid semver version: ${version}`);
+  const withoutBuild = version.split("+", 1)[0];
+  const dash = withoutBuild.indexOf("-");
+  const core = dash === -1 ? withoutBuild : withoutBuild.slice(0, dash);
+  const pre = dash === -1 ? "" : withoutBuild.slice(dash + 1);
+  const [major, minor, patch] = core.split(".").map(Number);
+  return { major, minor, patch, prerelease: pre ? pre.split(".") : [] };
+}
+
+export function isPrerelease(version: string): boolean {
+  return version.split("+", 1)[0].includes("-");
+}
+
+/** SemVer 2.0.0 ordering: < 0 if a < b, 0 if equal (ignoring build metadata), > 0 if a > b. */
+export function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (pa.major !== pb.major) return pa.major - pb.major;
+  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+  const aPre = pa.prerelease;
+  const bPre = pb.prerelease;
+  if (aPre.length === 0 && bPre.length === 0) return 0;
+  if (aPre.length === 0) return 1;
+  if (bPre.length === 0) return -1;
+  const len = Math.min(aPre.length, bPre.length);
+  for (let i = 0; i < len; i++) {
+    if (aPre[i] === bPre[i]) continue;
+    const aNum = /^\d+$/.test(aPre[i]);
+    const bNum = /^\d+$/.test(bPre[i]);
+    if (aNum && bNum) return Number(aPre[i]) - Number(bPre[i]);
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return aPre[i] < bPre[i] ? -1 : 1;
+  }
+  return aPre.length - bPre.length;
+}
+
+/** Non-semver versions like "dev" (source checkouts) are treated as satisfying any minimum. */
+export function satisfiesMinVersion(current: string, minRequired: string): boolean {
+  if (!isExactVersion(current)) return true;
+  return compareSemver(current, minRequired) >= 0;
+}
+
 function checked(name: string, version: string | undefined): NpmSpec {
   if (!isNpmPackageName(name)) throw new Error(`not a valid npm package name: ${name}`);
   if (version !== undefined && !isExactVersion(version)) {

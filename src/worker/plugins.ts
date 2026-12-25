@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { nameSchema, pluginAppearanceSchema, type PluginAppearance, type PluginSource, type WorkBrief } from "../protocol/index.js";
 import { INDEX_READ_CAPABILITY, QUOTA_CAPABILITY, type PluginQuotaEntry } from "../protocol/worker-ws.js";
-import { errorMessage } from "../shared/diagnostics.js";
+import { locateBinary } from "./harnesses.js";
+import { errorMessage, sanitizeSecrets } from "../shared/diagnostics.js";
 import type { SessionContextProvider } from "./context-sessions.js";
 import type { LocalWorkerConfig } from "./config.js";
 import { PLUGIN_API_VERSION, officialById } from "./official-plugins.js";
@@ -49,7 +50,7 @@ export interface WorkerPlugin {
    */
   run(action: "start" | "resume", input: WorkerRunInput): Promise<PluginRunOutcome>;
   reattach?(input: WorkerRunInput & { runtimeMeta: Record<string, unknown> }): Promise<PluginRunOutcome | null>;
-  attach(input: Omit<WorkerRunInput, "brief" | "signal" | "onNativeStarted"> & { harnessSessionRef: string }): Promise<number>;
+  attach?(input: Omit<WorkerRunInput, "brief" | "signal" | "onNativeStarted"> & { harnessSessionRef: string }): Promise<number>;
   close?(): Promise<void>;
 }
 
@@ -122,6 +123,7 @@ export interface PluginHost {
 
 /** A plugin the Worker runs, with where its code came from. */
 export interface LoadedPlugin extends WorkerPlugin {
+  providerId?: string;
   source: PluginSource;
   /** Harness executable from the manifest, for diagnostics. */
   binary?: string;
@@ -158,7 +160,7 @@ function isFunction(value: unknown): value is (...args: never[]) => unknown {
 }
 
 /** Check what a plugin factory returned before the Worker relies on it. */
-function validatePlugin(value: unknown, manifest: PluginManifest): WorkerPlugin {
+function validatePlugin(value: unknown, manifest: Pick<PluginManifest, "id">, multi = false): WorkerPlugin {
   const plugin = value as Partial<WorkerPlugin> | null;
   const fail = (what: string): never => { throw new Error(`plugin ${manifest.id}: ${what}`); };
   if (!plugin || typeof plugin !== "object") fail("createWorkerPlugin returned nothing");
@@ -175,10 +177,11 @@ function validatePlugin(value: unknown, manifest: PluginManifest): WorkerPlugin 
     fail("has an invalid model");
   }
   const sessions = plugin!.sessions as Partial<SessionContextProvider> | undefined;
-  if (!sessions || !isFunction(sessions.list) || !isFunction(sessions.read)) fail("has no session provider");
-  if (!isFunction(plugin!.discoverWorkspaces) || !isFunction(plugin!.run) || !isFunction(plugin!.attach)) {
+  if (!sessions || !isFunction(sessions.list) || (!multi && !isFunction(sessions.read))) fail("has no session provider");
+  if (!isFunction(plugin!.discoverWorkspaces) || !isFunction(plugin!.run) || ((!multi || plugin!.capabilities!.includes("attach")) && !isFunction(plugin!.attach))) {
     fail("is missing discoverWorkspaces, run or attach");
   }
+  if (sessions?.read !== undefined && !isFunction(sessions.read)) fail("invalid session reader");
   if (plugin!.quota !== undefined && !isFunction(plugin!.quota)) fail("has an invalid quota");
   if (plugin!.capabilities!.includes(QUOTA_CAPABILITY) && !isFunction(plugin!.quota)) {
     fail("declares quota capability without a quota() method");
@@ -194,12 +197,114 @@ function validatePlugin(value: unknown, manifest: PluginManifest): WorkerPlugin 
   return plugin as WorkerPlugin;
 }
 
+interface ProviderApi {
+  appearance?: PluginAppearance;
+  discover(): { id: string; label: string; appearance?: PluginAppearance }[];
+  open(id: string): Promise<unknown>;
+}
+
+export class LoadedProvider {
+  readonly appearance?: PluginAppearance;
+  disabled: boolean;
+  readonly agents: { id: string; label: string; appearance?: PluginAppearance; dedicated: boolean; enabled: boolean; error?: string }[];
+  private readonly file: string;
+  private enabled: Set<string>;
+
+  constructor(readonly id: string, readonly source: PluginSource, private readonly api: ProviderApi, stateDir: string) {
+    this.file = path.join(stateDir, "provider-" + id + ".json");
+    this.appearance = pluginAppearanceSchema.optional().parse(api.appearance);
+    // Older Workers saved only the list of connected agents.
+    const saved = existsSync(this.file) ? JSON.parse(readFileSync(this.file, "utf8")) : [];
+    this.disabled = saved?.disabled === true;
+    const ids: unknown = this.disabled ? saved.agents : saved;
+    if (!Array.isArray(ids) || !ids.every(item => nameSchema.safeParse(item).success)) throw new Error("invalid provider preferences");
+    this.enabled = new Set(ids);
+    const discovered = api.discover();
+    if (!Array.isArray(discovered) || discovered.length > 128 || new Set(discovered.map(a => a.id)).size !== discovered.length) {
+      throw new Error("invalid provider discovery");
+    }
+    this.agents = discovered.map(({ id: agentId, label, appearance }) => {
+      if (!nameSchema.safeParse(agentId).success || agentId === id || typeof label !== "string" || !label.trim() || label.length > 64) {
+        throw new Error("invalid agent descriptor");
+      }
+      const enabled = this.enabled.has(agentId);
+      // A newly designated official plugin may not silently displace an existing binding.
+      return { id: agentId, label, enabled, appearance: pluginAppearanceSchema.optional().parse(appearance), dedicated: Boolean(officialById(agentId)) && !enabled };
+    });
+  }
+
+  private save(ids: Set<string>, disabled: boolean) {
+    const data = disabled ? { disabled, agents: [...ids] } : [...ids];
+    writeFileSync(this.file + ".tmp", JSON.stringify(data) + "\n", { mode: 0o600 });
+    renameSync(this.file + ".tmp", this.file);
+    this.enabled = ids;
+    this.disabled = disabled;
+  }
+
+  setDisabled(disabled: boolean): void {
+    this.save(this.enabled, disabled);
+  }
+
+  async open(id: string): Promise<LoadedPlugin> {
+    if (this.disabled) throw new Error("provider is disabled");
+    const entry = this.agents.find(a => a.id === id);
+    if (!entry || entry.dedicated) throw new Error("unknown agent or dedicated plugin required");
+    const plugin = validatePlugin(await this.api.open(id), { id }, true);
+    if (plugin.harness !== id) throw new Error("provider harness identity mismatch");
+    return Object.assign(Object.create(plugin) as WorkerPlugin, { providerId: this.id, source: this.source });
+  }
+
+  select(id: string, enabled: boolean): void {
+    const entry = this.agents.find(a => a.id === id);
+    if (!entry || entry.dedicated) throw new Error("agent unavailable");
+    const ids = new Set(this.enabled);
+    if (enabled) ids.add(id);
+    else ids.delete(id);
+    if (this.disabled) throw new Error("provider is disabled");
+    this.save(ids, false);
+    entry.enabled = enabled;
+    entry.dedicated = Boolean(officialById(id)) && !enabled;
+    delete entry.error;
+  }
+
+  async restore(occupied: Set<string>): Promise<LoadedPlugin[]> {
+    const children: LoadedPlugin[] = [];
+    if (this.disabled) return children;
+    for (const entry of this.agents.filter(agent => agent.enabled)) {
+      try {
+        if (occupied.has(entry.id)) throw new Error("harness already provided by another plugin");
+        if (occupied.size >= 32) throw new Error("worker plugin limit reached");
+        children.push(await this.open(entry.id));
+        delete entry.error;
+        occupied.add(entry.id);
+      } catch (error) {
+        entry.error = sanitizeSecrets(errorMessage(error)).slice(0, 512);
+      }
+    }
+    return children;
+  }
+}
+
+type LoadedPackage = LoadedPlugin | LoadedProvider;
+
 async function loadFromDirectory(
   config: LocalWorkerConfig, dir: string, manifest: PluginManifest, source: PluginSource,
-): Promise<LoadedPlugin> {
+): Promise<LoadedPackage> {
   const entry = path.resolve(dir, manifest.entry);
   if (!entry.startsWith(path.resolve(dir) + path.sep)) throw new Error(`plugin ${manifest.id}: entry outside the package`);
-  const module = await import(pathToFileURL(entry).href) as { createWorkerPlugin?: unknown };
+  const module = await import(pathToFileURL(entry).href) as { createWorkerPlugin?: unknown; createWorkerProvider?: unknown };
+  if (isFunction(module.createWorkerProvider)) {
+    const factory = module.createWorkerProvider as (host: PluginHost & {
+      stateDir: string; workspace: string; locateBinary(command: string): string | null;
+      sanitizeSecrets: typeof sanitizeSecrets;
+    }) => ProviderApi;
+    const provider = factory({
+      ...hostFor(config, manifest.id), stateDir: config.stateDir, workspace: path.resolve(config.workspace),
+      locateBinary: command => locateBinary(command, command), sanitizeSecrets,
+    });
+    if (!isFunction(provider?.discover) || !isFunction(provider?.open)) throw new Error("invalid worker provider");
+    return new LoadedProvider(manifest.id, source, provider, config.stateDir);
+  }
   if (!isFunction(module.createWorkerPlugin)) throw new Error(`plugin ${manifest.id}: ${manifest.entry} does not export createWorkerPlugin`);
   const created = await (module.createWorkerPlugin as (host: PluginHost) => unknown)(hostFor(config, manifest.id));
   const plugin = validatePlugin(created, manifest);
@@ -219,7 +324,7 @@ function readPackage(dir: string): { name?: string; version?: string; manifest: 
 }
 
 /** A development checkout named in SUPERAGENT_PLUGIN_PATHS. */
-async function loadLocal(config: LocalWorkerConfig, dir: string): Promise<LoadedPlugin> {
+async function loadLocal(config: LocalWorkerConfig, dir: string): Promise<LoadedPackage> {
   const resolved = path.resolve(dir);
   const pkg = readPackage(resolved);
   return loadFromDirectory(config, resolved, pkg.manifest, {
@@ -228,7 +333,7 @@ async function loadLocal(config: LocalWorkerConfig, dir: string): Promise<Loaded
 }
 
 /** A package installed from npm (installed.json). */
-export async function loadInstalled(config: LocalWorkerConfig, record: InstalledPlugin): Promise<LoadedPlugin> {
+export async function loadInstalled(config: LocalWorkerConfig, record: InstalledPlugin): Promise<LoadedPackage> {
   const dir = path.join(pluginsDir(config.stateDir), record.dir);
   // Re-read the manifest from disk instead of trusting installed.json alone.
   const pkg = readPackage(dir);
@@ -241,6 +346,7 @@ export async function loadInstalled(config: LocalWorkerConfig, record: Installed
 export interface LoadOptions {
   /** Clean up package directories scheduled for removal (the run daemon only). */
   cleanup?: boolean;
+  providers?: LoadedProvider[];
 }
 
 /**
@@ -252,9 +358,11 @@ export interface LoadOptions {
 export async function loadWorkerPlugins(config: LocalWorkerConfig, options: LoadOptions = {}): Promise<LoadedPlugin[]> {
   const log = (message: string) => process.stderr.write(`worker: ${message}\n`);
   const loaded: LoadedPlugin[] = [];
-  const has = (id: string) => loaded.some(plugin => plugin.id === id);
-  const add = (plugin: LoadedPlugin) => {
+  const providers: LoadedProvider[] = [];
+  const has = (id: string) => [...loaded, ...providers].some(plugin => plugin.id === id);
+  const add = (plugin: LoadedPackage) => {
     if (has(plugin.id)) log(`plugin ${plugin.id} is provided twice; keeping the first`);
+    else if (plugin instanceof LoadedProvider) providers.push(plugin);
     else loaded.push(plugin);
   };
 
@@ -272,16 +380,27 @@ export async function loadWorkerPlugins(config: LocalWorkerConfig, options: Load
   for (const id of config.plugins ?? []) {
     if (!has(id)) log(`SUPERAGENT_PLUGINS names ${id}, which is ${officialById(id) ? "not installed" : "not an official plugin and not installed"}`);
   }
+  if (options.providers) {
+    const occupied = new Set([...loaded, ...providers].map(p => p.id));
+    for (const provider of providers) {
+      options.providers.push(provider);
+      loaded.push(...await provider.restore(occupied));
+    }
+  }
   return loaded;
 }
 
 /** The plugin a persisted binding belongs to. */
 export async function loadWorkerPlugin(config: LocalWorkerConfig, wanted: string): Promise<LoadedPlugin> {
+  const single = (plugin: LoadedPackage) => {
+    if (plugin instanceof LoadedProvider) throw new Error("provider does not support interactive attach");
+    return plugin;
+  };
   for (const dir of config.pluginPaths) {
     const pkg = readPackage(path.resolve(dir));
-    if (pkg.manifest.id === wanted) return loadLocal(config, dir);
+    if (pkg.manifest.id === wanted) return single(await loadLocal(config, dir));
   }
   const record = readInstalled(config.stateDir).plugins.find(entry => entry.id === wanted);
   if (!record) throw new Error(`plugin ${wanted} is not installed on this Worker`);
-  return loadInstalled(config, record);
+  return single(await loadInstalled(config, record));
 }

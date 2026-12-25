@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { uuidSchema } from "../../protocol/index.js";
+import { nativeSessionIdSchema } from "../../protocol/index.js";
 import { SESSION_APPEND_CAPABILITY, SESSION_SEARCH_CAPABILITY, type ContextQuery, type ContextResultBody } from "../../protocol/worker-ws.js";
 import { errorMessage } from "../../shared/diagnostics.js";
 import { readGraph } from "../coordination/graph-io.js";
@@ -19,7 +19,7 @@ export function nativeSessionsTool(store: CenterStore, queryContext: WorkerConte
       pluginId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
       keyword: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
       offset: Type.Optional(Type.Integer({ minimum: 0, maximum: 1024 })),
-      sessionId: Type.Optional(Type.String({ format: "uuid" })),
+      sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     }, { additionalProperties: false }),
     async execute(_id, params) {
       const { workerId, workspace, pluginId, keyword, sessionId } = params;
@@ -28,7 +28,7 @@ export function nativeSessionsTool(store: CenterStore, queryContext: WorkerConte
         isError,
       });
       if (typeof workerId !== "string" || typeof workspace !== "string" ||
-          (sessionId !== undefined && (typeof pluginId !== "string" || !uuidSchema.safeParse(sessionId).success))) {
+          (sessionId !== undefined && (typeof pluginId !== "string" || !nativeSessionIdSchema.safeParse(sessionId).success))) {
         return result({ error: "Choose a worker and workspace. Reading one session requires its pluginId and sessionId." }, true);
       }
       const worker = store.getWorker(workerId);
@@ -59,7 +59,7 @@ export function nativeSessionsTool(store: CenterStore, queryContext: WorkerConte
           if (!plugin) return [];
           const titleMatch = Boolean(term && session.title?.normalize("NFKC").toLowerCase().includes(normalized));
           return [{ session, plugin, titleMatch, matchedBy: titleMatch ? "title" : "" }];
-        }).sort((a, b) => Number(b.titleMatch) - Number(a.titleMatch) || b.session.updatedAt.localeCompare(a.session.updatedAt));
+        }).sort((a, b) => Number(b.titleMatch) - Number(a.titleMatch) || (b.session.updatedAt === "unknown" ? "" : b.session.updatedAt).localeCompare(a.session.updatedAt === "unknown" ? "" : a.session.updatedAt));
         const page = candidates.slice(offset, offset + (term ? 12 : 30));
         let incomplete = 0;
         if (term) await Promise.all(plugins.map(async plugin => {
@@ -96,6 +96,7 @@ export function nativeSessionsTool(store: CenterStore, queryContext: WorkerConte
             sessionId: session.sessionId, pluginId: plugin.id, title: session.title, updatedAt: session.updatedAt,
             ...(matchedBy && { matchedBy }),
             activity: active && store.runActivity({ ...active, workerId }),
+            canRead: !plugin.providerId || plugin.capabilities.includes("session_read"),
             canAppend: Boolean(canAppend), status, ...(root && { taskId: root.rootId, taskStatus: store.getTask(root.rootId)?.status }),
           };
         });

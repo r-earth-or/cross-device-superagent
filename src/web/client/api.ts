@@ -80,12 +80,22 @@ export function fetchCatalog(): Promise<Catalog> {
   return get<Catalog>("/console/catalog");
 }
 
+export function postProviderAgent(workerId: string, providerId: string, agentId: string, enabled: boolean): Promise<void> {
+  return post(`/console/plugins/${encodeURIComponent(workerId)}/install`, { providerId, agentId, enabled });
+}
+
+export interface PluginHeldBack {
+  latestVersion: string;
+  minWorkerVersion?: string;
+  apiVersion?: number;
+}
+
 /** Install a plugin from the Worker's active registry; the device downloads and verifies it. */
-export function postInstallPlugin(workerId: string, spec: string): Promise<{ pluginId: string; source?: PluginSource; unchanged?: boolean }> {
+export function postInstallPlugin(workerId: string, spec: string): Promise<{ pluginId: string; source?: PluginSource; unchanged?: boolean; heldBack?: PluginHeldBack }> {
   return post(`/console/plugins/${encodeURIComponent(workerId)}/install`, { spec });
 }
 
-export function postUpdatePlugin(workerId: string, pluginId: string): Promise<{ pluginId: string; source?: PluginSource; unchanged?: boolean }> {
+export function postUpdatePlugin(workerId: string, pluginId: string): Promise<{ pluginId: string; source?: PluginSource; unchanged?: boolean; heldBack?: PluginHeldBack }> {
   return post(`/console/plugins/${encodeURIComponent(workerId)}/${encodeURIComponent(pluginId)}/update`, {});
 }
 

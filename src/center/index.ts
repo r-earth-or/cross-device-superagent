@@ -206,7 +206,8 @@ export async function startCenter(options?: {
   /** Queue summaries (all declared projects by default); offline devices queue nothing. */
   const requestSummaries = (workerId: string, workspaces?: string[]): string[] => {
     if (!store.getWorker(workerId) || !hub?.online(workerId)) return [];
-    return summaryBuilder.request(workerId, workspaces ?? declaredWorkspaces(store, workerId));
+    const eligible = declaredWorkspaces(store, workerId);
+    return summaryBuilder.request(workerId, workspaces ? workspaces.filter(path => eligible.includes(path)) : eligible);
   };
   const releaseDir = path.resolve(process.env.SUPERAGENT_RELEASE_DIR || defaultReleaseDir());
   const workerUpdates = new WorkerUpdates({ store, releaseDir });

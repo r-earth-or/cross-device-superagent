@@ -14,7 +14,7 @@ export interface SessionContextProvider {
     title: string | null;
     resumable: boolean;
   }[]>;
-  read(workspace: string, sessionId: string, options?: {
+  read?(workspace: string, sessionId: string, options?: {
     offsetBytes?: number;
     limitBytes?: number;
     tail?: boolean;
@@ -128,16 +128,17 @@ export async function handleContextQuery(
       return await searchSessions(source.sessions, query);
     }
     if (query.kind === "list_sessions") {
-      const listed = (await Promise.all(all.map(async source => {
+      const sources = all.filter(source => !query.pluginIds || query.pluginIds.includes(source.id));
+      const listed = (await Promise.all(sources.map(async source => {
         const entries = await source.sessions.list(query.workspace).catch(error => {
           // One harness failing must not hide the others' sessions.
-          if (all.length === 1) throw error;
+          if (sources.length === 1) throw error;
           logError(`listing ${source.id} sessions`, error);
           return [];
         });
         return entries.map(entry => ({ ...entry, pluginId: source.id }));
       }))).flat();
-      if (all.length > 1) listed.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      if (sources.length > 1) listed.sort((a, b) => (b.updatedAt === "unknown" ? "" : b.updatedAt).localeCompare(a.updatedAt === "unknown" ? "" : a.updatedAt));
       // Titles come from user-typed session content; redact before they leave
       // the worker, then cap the count to stay well inside the payload limit.
       return {
@@ -158,7 +159,7 @@ export async function handleContextQuery(
       if (!reader) return { error: "project docs are not supported by this plugin" };
       return { docs: await reader.sessions.projectDocs!(query.workspace) };
     }
-    const result = await fromOwner(all, query.pluginId, source => source.sessions.read(query.workspace, query.sessionId, {
+    const result = await fromOwner(all, query.pluginId, source => source.sessions.read?.(query.workspace, query.sessionId, {
       offsetBytes: query.offsetBytes,
       limitBytes: query.limitBytes,
       ...(query.tail !== undefined && { tail: query.tail }),

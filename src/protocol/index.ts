@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 export const uuidSchema = z.uuid();
+// External agent identifiers are opaque path segments, unlike internal task/binding UUIDs.
+export const nativeSessionIdSchema = z.string().regex(/^[A-Za-z0-9_-][A-Za-z0-9._:-]{0,127}$/);
 export const nameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 export const MESSAGE_TEXT_LIMIT = 32_768;
 export const WORK_BRIEF_TEXT_LIMIT = 4096;
@@ -85,6 +87,13 @@ export const workerRuntimeSchema = z.strictObject({
   devBuild: z.boolean().optional(),
   /** Active plugin distribution source on this Worker. */
   pluginRegistry: z.enum(PLUGIN_REGISTRY_SOURCES).optional(),
+  providers: z.array(z.strictObject({
+    id: nameSchema, source: pluginSourceSchema, disabled: z.boolean().optional(), appearance: pluginAppearanceSchema.optional(),
+    agents: z.array(z.strictObject({
+      id: nameSchema, label: z.string().min(1).max(64), enabled: z.boolean(),
+      dedicated: z.boolean(), appearance: pluginAppearanceSchema.optional(), error: z.string().max(512).optional(),
+    })).max(128),
+  })).max(32).optional(),
 });
 export type WorkerRuntime = z.infer<typeof workerRuntimeSchema>;
 
@@ -100,6 +109,7 @@ export const registerSchema = z.strictObject({
   // A Worker may register with no plugin: the user then installs one from the console.
   plugins: z.array(z.strictObject({
     id: pluginId,
+    providerId: nameSchema.optional(),
     capabilities: z.array(nameSchema).max(48),
     harness: harnessInfoSchema.optional(),
     contexts: z.array(pluginContextSchema).max(64).optional(),
@@ -144,7 +154,7 @@ export const dispatchSchema = z.strictObject({
   goal: nonBlankText(MESSAGE_TEXT_LIMIT),
   brief: workBriefSchema.optional(),
   resumeBindingId: uuidSchema.optional(),
-  nativeSessionId: uuidSchema.optional(),
+  nativeSessionId: nativeSessionIdSchema.optional(),
   // Absent unless the step delivers files.
   attachments: z.array(dispatchAttachmentSchema).min(1).max(DISPATCH_ATTACHMENT_LIMIT).optional(),
 }).refine(dispatch => !dispatch.nativeSessionId || !dispatch.resumeBindingId,
@@ -153,7 +163,7 @@ export const dispatchSchema = z.strictObject({
 export const startedSchema = z.strictObject({
   dispatchId: uuidSchema,
   bindingId: uuidSchema,
-  harnessSessionRef: uuidSchema,
+  harnessSessionRef: nativeSessionIdSchema,
 });
 
 export const resultSchema = z.discriminatedUnion("status", [
@@ -186,7 +196,7 @@ export const reportBodySchema = z.strictObject({
 
 export const reportSchema = z.strictObject({
   bindingId: uuidSchema,
-  harnessSessionRef: uuidSchema,
+  harnessSessionRef: nativeSessionIdSchema,
   reportId: uuidSchema,
   kind: reportKindSchema,
   body: reportBodySchema,

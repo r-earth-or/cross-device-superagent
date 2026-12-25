@@ -2,7 +2,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { uuidSchema, type PluginRegistryChoice, type Receipt, type Register, type Report, type Result } from "../protocol/index.js";
+import { nativeSessionIdSchema, uuidSchema, type PluginRegistryChoice, type Receipt, type Register, type Report, type Result } from "../protocol/index.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_LEASE_MS, INDEX_READ_CAPABILITY, LEASE_SUPERVISION_CAPABILITY, QUOTA_CAPABILITY, RUN_ACTIVITY_CAPABILITY,
@@ -22,7 +22,7 @@ declare const __SUPERAGENT_DEV_BUILD__: boolean | undefined;
 import { applyWorkerUpdate, restartWorker } from "./self-update.js";
 import { locateBinary } from "./harnesses.js";
 import { installPlugin, resolvePluginRegistry, uninstallPlugin, writePluginRegistryPreference } from "./plugin-install.js";
-import { loadInstalled, loadWorkerPlugins, pluginSettings, type LoadedPlugin, type PluginProgressEntry, type PluginRunOutcome, type NativeAnswer, type NativeQuestion } from "./plugins.js";
+import { LoadedProvider, loadInstalled, loadWorkerPlugins, pluginSettings, type LoadedPlugin, type PluginProgressEntry, type PluginRunOutcome, type NativeAnswer, type NativeQuestion } from "./plugins.js";
 import { lockWorkerState, serveReportSocket, type ReportServerHandle } from "./report-socket.js";
 
 export function shellQuote(value: string, platform: NodeJS.Platform = process.platform): string {
@@ -136,16 +136,19 @@ async function runWorker(): Promise<number> {
   try {
     const durable = journal = new WorkerJournal(state, config.workerId);
     durable.recover();
-    // Harness integration. Plugins are separate packages: official ones are
-    // downloaded from npm for the harnesses found on this machine (see
-    // plugins.ts), others the user installs from the console. With auto
+    // Load only local and explicitly installed plugin packages. With auto
     // discovery on, each plugin also declares the projects its harness
     // already knows; with it off, only the configured workspaces are declared.
     // Session briefs need no installation: they are a section of the prompt
     // the plugin injects into center-bound sessions (SUPERAGENT_ALLOW_BRIEF).
-    // One plugin per harness, each registered under its own ID; dispatches,
+    // One registration per harness, including children of provider packages. Dispatches,
     // bindings and context queries name the plugin they belong to.
-    const plugins = workerPlugins = await loadWorkerPlugins(config, { cleanup: true });
+    const providers: LoadedProvider[] = [];
+    const plugins = workerPlugins = await loadWorkerPlugins(config, { cleanup: true, providers });
+    const runtime = () => ({
+      ...workerRuntime({ pluginRegistry: resolvePluginRegistry(config).source }),
+      ...(providers.length && { providers: providers.map(({ id, source, agents, appearance, disabled }) => ({ id, source, agents, appearance, disabled })) }),
+    });
     const warnMissingHarness = (plugin: LoadedPlugin) => {
       const configured = pluginSettings(config, plugin.id).command;
       if (plugin.binary && !locateBinary(plugin.binary, configured)) {
@@ -156,7 +159,7 @@ async function runWorker(): Promise<number> {
       process.stdout.write(`worker: plugin ${plugin.id} (${describeSource(plugin)})\n`);
       warnMissingHarness(plugin);
     }
-    if (!plugins.length) process.stdout.write("worker: no plugin installed; install one from the console\n");
+    if (!plugins.length && !providers.length) process.stdout.write("worker: no plugin installed; install one from the console\n");
     const configured = [workspace, ...config.extraWorkspaces.map(entry => validateWorkspace(entry))];
     const declare = (discovered: string[]) => [...configured, ...discovered]
       .filter((entry, index, all) => all.indexOf(entry) === index)
@@ -165,12 +168,32 @@ async function runWorker(): Promise<number> {
         kind: "workspace" as const, path: workspacePath,
         readable: true, resumable: true, writable: true,
       }));
+    const discoveredByPlugin = new WeakMap<LoadedPlugin, string[]>();
     const discover = (plugin: LoadedPlugin) => config.autoPlugins
       ? plugin.discoverWorkspaces().catch(() => [] as string[])
       : Promise.resolve([] as string[]);
+    const discoverAndRemember = async (plugin: LoadedPlugin): Promise<string[]> => {
+      const list = await discover(plugin);
+      discoveredByPlugin.set(plugin, list);
+      return list;
+    };
     // Mutated in place when a sync discovers new projects: the registration
     // body (sent again on every reconnect) and the query gate share them.
-    const contexts = await Promise.all(plugins.map(async plugin => declare(await discover(plugin))));
+    const contexts = await Promise.all(plugins.map(async plugin => declare(await discoverAndRemember(plugin))));
+    // Providers reuse roots authorized locally or by a dedicated plugin, plus
+    // valid project directories discovered by the provider itself.
+    const alignProviders = () => {
+      const dedicatedRoots = contexts.flatMap((entries, i) => plugins[i].providerId ? [] : entries.map(c => c.path));
+      plugins.forEach((plugin, i) => {
+        if (!plugin.providerId) return;
+        const own = discoveredByPlugin.get(plugin) ?? [];
+        const entries = declare([...own, ...dedicatedRoots]).map(c => ({
+          ...c, readable: plugin.capabilities.includes("context"), resumable: plugin.capabilities.includes("resume"),
+        }));
+        contexts[i].splice(0, contexts[i].length, ...entries);
+      });
+    };
+    alignProviders();
     const declaredWorkspaces = () => contexts.flat().map(entry => entry.path)
       .filter((entry, index, all) => all.indexOf(entry) === index);
     const registeredPlugins = () => plugins.map((plugin, index) => {
@@ -182,8 +205,8 @@ async function runWorker(): Promise<number> {
           ...plugin.capabilities,
           RUN_ACTIVITY_CAPABILITY,
           LEASE_SUPERVISION_CAPABILITY,
-          ...(hasContext ? [SESSION_SEARCH_CAPABILITY] : []),
-          ...(plugin.capabilities.includes("resume") && plugin.capabilities.includes("reply") ? [SESSION_APPEND_CAPABILITY] : []),
+          ...(hasContext && plugin.sessions.read ? [SESSION_SEARCH_CAPABILITY] : []),
+          ...(hasContext && plugin.capabilities.includes("resume") && plugin.capabilities.includes("reply") ? [SESSION_APPEND_CAPABILITY] : []),
           ...(hasContext && plugin.sessions.outline && plugin.sessions.projectDocs ? [INDEX_READ_CAPABILITY] : []),
           ...(plugin.quota ? [QUOTA_CAPABILITY] : []),
         ])],
@@ -195,12 +218,13 @@ async function runWorker(): Promise<number> {
         contexts: contexts[index],
         ...(plugin.appearance && { appearance: plugin.appearance }),
         source: plugin.source,
+        ...(plugin.providerId && { providerId: plugin.providerId }),
       };
     });
     // Sent again on every (re)connect; replaced when plugins change.
     const registration: Register = {
       protocolVersion: 1, workerId: config.workerId, instanceId: randomUUID(), journalEpoch: durable.epoch, hostname: os.hostname(),
-      runtime: workerRuntime({ pluginRegistry: resolvePluginRegistry(config).source }),
+      runtime: runtime(),
       workerCapabilities: [RUN_ACTIVITY_CAPABILITY, LEASE_SUPERVISION_CAPABILITY],
       plugins: registeredPlugins(),
     };
@@ -233,11 +257,14 @@ async function runWorker(): Promise<number> {
       digestFlight = (async () => {
         // Projects the harness learned about since the last sync are declared now.
         for (const [index, plugin] of plugins.entries()) {
-          const next = declare(await discover(plugin));
+          const discovered = await discoverAndRemember(plugin);
+          if (plugins[index] !== plugin || plugin.providerId) continue;
+          const next = declare(discovered);
           if (next.map(entry => entry.path).join("\n") !== contexts[index].map(entry => entry.path).join("\n")) {
             contexts[index].splice(0, contexts[index].length, ...next);
           }
         }
+        alignProviders();
         contextOptions.authorizedWorkspaces.splice(0, contextOptions.authorizedWorkspaces.length, ...declaredWorkspaces());
         const workspaces = [];
         for (const path of contextOptions.authorizedWorkspaces) {
@@ -623,17 +650,20 @@ async function runWorker(): Promise<number> {
         const runWorkspace = brief.workspace
           ? validateWorkspace(brief.workspace)
           : (sourceBinding?.workspace ?? workspace);
+        if (plugin.providerId && !contexts[plugins.indexOf(plugin)].some(c => c.path === runWorkspace)) {
+          throw new Error("provider workspace is not authorized");
+        }
         if (dispatch.resumeBindingId &&
             (!sourceBinding || sourceBinding.workspace !== runWorkspace || sourceBinding.status !== "completed" ||
-             sourceBinding.pluginId !== plugin.id ||
-             durable.hasUncertainSession(sourceBinding.harnessSessionRef))) {
+             sourceBinding.pluginId !== plugin.id || sourceBinding.providerId !== plugin.providerId ||
+             durable.hasUncertainSession(sourceBinding.harnessSessionRef, plugin.id))) {
           throw new Error("native session is unavailable for verified resume");
         }
         const nativeSessionId = sourceBinding?.harnessSessionRef ?? dispatch.nativeSessionId;
         if (dispatch.nativeSessionId) {
           const declared = contexts[plugins.indexOf(plugin)]?.some(context => context.path === runWorkspace && context.resumable);
           if (!brief.workspace || !declared || !plugin.capabilities.includes("resume") ||
-              durable.hasUncertainSession(dispatch.nativeSessionId)) throw new Error("native session is unavailable for verified resume");
+              durable.hasUncertainSession(dispatch.nativeSessionId, plugin.id)) throw new Error("native session is unavailable for verified resume");
           const sessions = await plugin.sessions.list(runWorkspace);
           if (!sessions.some(session => session.sessionId === dispatch.nativeSessionId && session.resumable)) {
             throw new Error("selected native session is no longer resumable in this workspace");
@@ -645,7 +675,7 @@ async function runWorker(): Promise<number> {
         if (cancelRequests.has(dispatch.dispatchId)) throw new Error(CANCELLED_SUMMARY);
         binding = newBinding(state, {
           taskId: dispatch.taskId, dispatchId: dispatch.dispatchId, goal: dispatch.goal, workspace: runWorkspace,
-          pluginId: plugin.id, harnessSessionRef: nativeSessionId,
+          pluginId: plugin.id, providerId: plugin.providerId, harnessSessionRef: nativeSessionId,
         });
         const reportCommand = buildReportCommand(binding.bindingId, config.stateDir);
         const { bindingId } = binding;
@@ -659,7 +689,7 @@ async function runWorker(): Promise<number> {
         let harnessSessionRef = binding.harnessSessionRef;
         const onNativeStarted = (nativeRef: string) => {
           if (record.started) return;
-          if (!uuidSchema.safeParse(nativeRef).success ||
+          if (!(plugin.providerId ? nativeSessionIdSchema : uuidSchema).safeParse(nativeRef).success ||
               (nativeSessionId && nativeRef !== nativeSessionId)) {
             throw new Error("native runner reported an unexpected session");
           }
@@ -788,6 +818,8 @@ async function runWorker(): Promise<number> {
         plugins.splice(index, 1);
         contexts.splice(index, 1);
       }
+      alignProviders();
+      contextOptions.authorizedWorkspaces.splice(0, contextOptions.authorizedWorkspaces.length, ...declaredWorkspaces());
       contextOptions.plugins.splice(0, contextOptions.plugins.length,
         ...plugins.map(plugin => ({
           id: plugin.id,
@@ -796,6 +828,56 @@ async function runWorker(): Promise<number> {
         })));
       registration.plugins = registeredPlugins();
       if (previous) void previous.close?.().catch(err => logError(`closing plugin ${id}`, err));
+    }
+
+    function checkIdle(id: string) {
+      if (busy.has(id) || plugins.some(p => p.providerId === id && busy.has(p.id))) {
+        throw new Error("plugin " + id + " has running work");
+      }
+    }
+
+    function replaceProvider(id: string, next?: LoadedProvider, children: LoadedPlugin[] = []) {
+      checkIdle(id);
+      const index = providers.findIndex(p => p.id === id);
+      if (index >= 0) providers.splice(index, 1);
+      for (const child of plugins.filter(p => p.providerId === id)) swapPlugin(child.id, null);
+      if (next) providers.push(next);
+      for (const child of children) swapPlugin(child.id, child);
+      registration.runtime = runtime();
+    }
+
+    async function restoreChildren(provider: LoadedProvider) {
+      const occupied = new Set(plugins.filter(p => p.providerId !== provider.id).map(p => p.id));
+      for (const p of providers) occupied.add(p.id);
+      return provider.restore(occupied);
+    }
+
+    async function selectAgent(providerId: string, id: string | undefined, enabled: boolean): Promise<PluginResultBody> {
+      const provider = providers.find(p => p.id === providerId);
+      if (!provider) throw new Error("unknown provider");
+      if (id === undefined) {
+        if (provider.disabled === !enabled) return { ok: true, pluginId: providerId, unchanged: true };
+        checkIdle(providerId);
+        provider.setDisabled(!enabled);
+        const children = enabled ? await restoreChildren(provider) : [];
+        await Promise.all(children.map(discoverAndRemember));
+        replaceProvider(providerId, provider, children);
+        return { ok: true, pluginId: providerId };
+      }
+      if (provider.disabled) throw new Error("provider is disabled");
+      const current = plugins.find(p => p.id === id);
+      if (providers.some(p => p.id === id) || (current && current.providerId !== providerId)) {
+        throw new Error("unknown provider or harness already managed by another plugin");
+      }
+      if (current && enabled) return { ok: true, pluginId: id, unchanged: true };
+      if (enabled && !current && plugins.length >= 32) throw new Error("worker plugin limit reached");
+      const next = enabled ? await provider.open(id) : null;
+      if (next) await discoverAndRemember(next);
+      checkIdle(id);
+      provider.select(id, enabled);
+      swapPlugin(id, next);
+      registration.runtime = runtime();
+      return { ok: true, pluginId: id };
     }
 
     async function installFromConsole(name: string, version: string | undefined): Promise<PluginResultBody> {
@@ -807,42 +889,60 @@ async function runWorker(): Promise<number> {
         stateDir: config.stateDir,
         registry: resolved.url,
         allowThirdParty: true,
+        beforeInstall(id) {
+          checkIdle(id);
+          if (plugins.some(p => p.id === id && p.providerId)) {
+            throw new Error("disconnect the provider agent before switching drivers");
+          }
+        },
         ...(headers && { headers }),
         ...((typeof __SUPERAGENT_DEV_BUILD__ === "undefined" ? isDevBuild() : __SUPERAGENT_DEV_BUILD__) && resolved.allowDevUnverified && { allowDevUnverified: true }),
       });
-      const current = plugins.find(entry => entry.id === record.id);
+      const current = plugins.find(entry => entry.id === record.id) ?? providers.find(p => p.id === record.id);
+      if (current && "providerId" in current && current.providerId) throw new Error("disconnect the provider agent before switching drivers");
       if (current?.source.kind === "local") {
         throw new Error(`${record.package} was installed, but the local plugin ${record.id} from SUPERAGENT_PLUGIN_PATHS takes precedence`);
       }
-      if (record.unchanged && current) {
-        return { ok: true, pluginId: record.id, source: record.source, unchanged: true };
+      if (record.unchanged && current && current.source.version === record.version) {
+        return { ok: true, pluginId: record.id, source: record.source, unchanged: true, ...(record.heldBack && { heldBack: record.heldBack }) };
       }
-      if (busy.has(record.id)) throw new Error(`plugin ${record.id} has running work; the new version loads once it is done and the Worker restarts`);
+      checkIdle(record.id);
       const loaded = await loadInstalled(config, record);
+      if (loaded instanceof LoadedProvider) {
+        if (current && !(current instanceof LoadedProvider)) throw new Error("cannot replace a harness with a provider");
+        const children = await restoreChildren(loaded);
+        await Promise.all(children.map(discoverAndRemember));
+        replaceProvider(loaded.id, loaded, children);
+        return { ok: true, pluginId: record.id, source: record.source, ...(record.heldBack && { heldBack: record.heldBack }) };
+      }
+      if (current instanceof LoadedProvider) throw new Error("cannot replace a provider with a harness");
       swapPlugin(record.id, loaded);
       warnMissingHarness(loaded);
       // Discover the new plugin's projects right away.
       const index = plugins.indexOf(loaded);
-      contexts[index].splice(0, contexts[index].length, ...declare(await discover(loaded)));
+      contexts[index].splice(0, contexts[index].length, ...declare(await discoverAndRemember(loaded)));
+      alignProviders();
       registration.plugins = registeredPlugins();
       contextOptions.authorizedWorkspaces.splice(0, contextOptions.authorizedWorkspaces.length, ...declaredWorkspaces());
       process.stdout.write(`worker: installed plugin ${record.id} (${describeSource(loaded)})\n`);
-      return { ok: true, pluginId: record.id, source: record.source, unchanged: false };
+      return { ok: true, pluginId: record.id, source: record.source, unchanged: false, ...(record.heldBack && { heldBack: record.heldBack }) };
     }
 
     function setRegistryFromConsole(source: PluginRegistryChoice): PluginResultBody {
       writePluginRegistryPreference(config.stateDir, source);
-      registration.runtime = workerRuntime({ pluginRegistry: resolvePluginRegistry(config).source });
+      registration.runtime = runtime();
       process.stdout.write(`worker: plugin registry set to ${source}\n`);
       return { ok: true, registry: source };
     }
 
     function uninstallFromConsole(pluginId: string): PluginResultBody {
-      const current = plugins.find(entry => entry.id === pluginId);
+      const current = plugins.find(entry => entry.id === pluginId) ?? providers.find(p => p.id === pluginId);
+      if (current && "providerId" in current && current.providerId) throw new Error("manage this harness through its provider");
       if (current?.source.kind === "local") throw new Error(`plugin ${pluginId} is a local plugin; remove it from SUPERAGENT_PLUGIN_PATHS`);
-      if (busy.has(pluginId)) throw new Error(`plugin ${pluginId} has running work; try again when it is done`);
+      checkIdle(pluginId);
       uninstallPlugin(config.stateDir, pluginId);
-      swapPlugin(pluginId, null);
+      if (current instanceof LoadedProvider) replaceProvider(pluginId);
+      else swapPlugin(pluginId, null);
       contextOptions.authorizedWorkspaces.splice(0, contextOptions.authorizedWorkspaces.length, ...declaredWorkspaces());
       process.stdout.write(`worker: uninstalled plugin ${pluginId}\n`);
       return { ok: true, pluginId };
@@ -916,7 +1016,7 @@ async function runWorker(): Promise<number> {
       const { dispatch } = record;
       if (stopped || record.intent || record.result || record.uncertain || record.needsReconcile || active.has(dispatch.dispatchId)) return;
       const source = resumeSource(dispatch.resumeBindingId);
-      const key = source?.harnessSessionRef ?? dispatch.nativeSessionId ?? dispatch.dispatchId;
+      const key = JSON.stringify([dispatch.pluginId, source?.harnessSessionRef ?? dispatch.nativeSessionId ?? dispatch.dispatchId]);
       const previous = sessionQueues.get(key) ?? (source ? active.get(source.dispatchId) : undefined);
       const pending = (previous ?? Promise.resolve()).then(() => {
         if (stopped) return;
@@ -965,6 +1065,9 @@ async function runWorker(): Promise<number> {
           break;
         case "sync_sessions":
           sendDigest(message.requestId);
+          break;
+        case "provider_set":
+          managePlugin(message.requestId, () => selectAgent(message.providerId, message.agentId, message.enabled));
           break;
         case "plugin_install":
           managePlugin(message.requestId, () => installFromConsole(message.package, message.version));

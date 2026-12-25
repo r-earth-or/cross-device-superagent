@@ -75,6 +75,7 @@ docker exec superagent-center cat /var/lib/superagent/center/initial-password.tx
 - **接入中心模型**：在「**设置 → 通用 → 模型接入 → 模型接入管理**」添加你的模型接口，并设置首选与备选模型。
 - **接入边缘设备**：在「**设置 → 设备 → 新建设备**」填写设备名后，把生成的一次性命令粘贴到目标设备终端运行（支持 Linux / macOS `sh` 与 Windows PowerShell），或把「交给 Agent」提示词直接发给那台设备上的编程助手。
 - **安装执行端插件**：出于安全考虑，Worker 启动时不会自动下载插件。设备上线后，点该设备的「**插件与版本**」，手动安装官方的 **Claude Code**、**Codex** 或 **Antigravity CLI（`agy`）** 插件。
+- **接入 ACP 助手**　首次使用先将中心和 Worker 升级到 0.3.0 或更高版本。在「插件与版本」加载独立的 ACP 插件，再点击 DeepSeek Harness 旁的「接入」。未发布版本请用下方的本地开发方式加载。ACP 可复用已有工作区，也可在开启自动发现时从会话中识别项目。Codex 只通过专属插件接入。
 
 > 中心默认只监听 `127.0.0.1`。跨设备接入时请放在内网或 Tailscale / WireGuard 等 VPN 中，并先阅读「[安全须知](#安全须知)」。
 
@@ -98,8 +99,8 @@ superagent catalog   # 查看在线设备、插件与项目目录
 
 - **中心**（本仓库）：Node.js 服务，内嵌 [Pi](https://www.npmjs.com/package/@earendil-works/pi-coding-agent) Agent SDK，负责主 Agent 路由、任务 watcher、项目摘要、夜间做梦和状态持久化（SQLite + 文件）。
 - **Worker**：约 1 MB 的纯 JavaScript 单文件 ES 模块，由各设备自带 Node.js 24+ 运行，主动通过 WebSocket 单向出站连接中心。
-- **插件**：每个 harness 一个独立包，负责启动、续接、读取原生会话和注入回报约定。
-  - 官方插件：[Claude Code](https://github.com/r-earth-or/claude-code-worker-context) · [Codex](https://github.com/r-earth-or/codex-worker-context) · [Antigravity CLI (agy)](https://github.com/r-earth-or/agy-worker-context)
+- **插件**：专属插件分别适配单个 harness。独立的 ACP 插件可接入多个本机助手，按助手协商会话能力，整个包可独立更新。
+  - 官方插件：[Claude Code](https://github.com/r-earth-or/claude-code-worker-context) · [Codex](https://github.com/r-earth-or/codex-worker-context) · [Antigravity CLI (agy)](https://github.com/r-earth-or/agy-worker-context) · [ACP](https://github.com/r-earth-or/acp-worker-context)
 
 环境变量、接口、插件来源校验、租约与进度监督等完整说明见 [技术参考](docs/reference.md)。
 
@@ -107,7 +108,7 @@ superagent catalog   # 查看在线设备、插件与项目目录
 
 - **部署在内网或 VPN**：中心可调度所有已接入设备上的编程助手，切勿直接暴露到公网。
 - **跨网络启用 HTTPS**：配置 `SUPERAGENT_TLS_*` 或反向代理，避免设备领取凭据时走明文。
-- **控制授权与插件来源**：默认开启「自动发现助手已有项目」，会把已安装插件历史中的项目加入授权工作区；如需收紧请关闭后手动指定 `SUPERAGENT_WORKSPACES`。第三方插件运行在 Worker 进程内，拥有 Worker 的全部权限，请只安装可信来源的包。
+- **控制授权与插件来源**：默认开启「自动发现助手已有项目」，会把专属插件和 ACP 发现的项目加入授权工作区；如需收紧请关闭后手动指定 `SUPERAGENT_WORKSPACES`。第三方插件运行在 Worker 进程内，拥有 Worker 的全部权限，请只安装可信来源的包。
 
 ## 平台与状态
 
@@ -116,7 +117,7 @@ superagent catalog   # 查看在线设备、插件与项目目录
 - **Linux**：已支持（推荐）。
 - **macOS**：实验性，安装脚本与 launchd 自启动待进一步真机验证。
 - **Windows**：实验性，已提供 PowerShell 安装脚本、Named Pipe IPC 与计划任务。
-- **Harness**：已支持 Claude Code、Codex、Antigravity CLI（`agy`）。
+- **Harness**：已支持 Claude Code、Codex、Antigravity CLI（`agy`），另通过 ACP 实测了 DeepSeek Harness（`dsh`）。
 
 ## 参与开发
 
@@ -135,6 +136,8 @@ npm ci
 npm run build:worker   # 生成 dist/release/superagent-worker.mjs（自更新测试需要）
 npm test               # 构建并运行全部测试
 ```
+
+联调 ACP 时，将 `acp-worker-context` 与 Core 放在同一父目录，先运行 `(cd ../acp-worker-context && npm ci && npm test)`。本机安装了 `dsh` 时，可在插件目录用 `npm run test:dsh` 测试跨进程续接和 Worker 重启。
 
 如需在本地端到端联调尚未发布的插件：
 - **开发分发源（推荐）**：使用 `docker compose -f compose.yaml -f compose.dev.yaml up -d --build`，通过 `SUPERAGENT_DEV_PLUGIN_DIRS` 直接从中心向 Worker 分发本地构建的插件；

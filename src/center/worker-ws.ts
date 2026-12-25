@@ -763,6 +763,10 @@ export function attachWorkerSockets(server: Server, store: CenterStore, options:
       }, PLUGIN_COMMAND_TIMEOUT_MS);
       timer.unref();
       pendingPlugins.set(requestId, { workerId, resolve: resolve as (body: PluginResultBody | WorkerUpdateResultBody) => void, reject, timer });
+      if (command.action === "provider_set") {
+        send(ws, { type: "provider_set", requestId, providerId: command.providerId, agentId: command.agentId, enabled: command.enabled });
+        return;
+      }
       send(ws, command.action === "install"
         ? { type: "plugin_install", requestId, package: command.package, ...(command.version && { version: command.version }) }
         : command.action === "set_registry"

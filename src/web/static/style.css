@@ -1061,7 +1061,21 @@ a.summary-output-row { text-decoration: none; }
 .settings-plugins { display: flex; flex-direction: column; gap: 0.45rem; }
 .settings-plugin { gap: 0.45rem; }
 .settings-plugin-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
-.settings-plugin-actions { flex: none; }
+.settings-plugin-actions { flex: none; margin-left: auto; }
+.settings-plugin-children {
+  display: flex; flex-direction: column; gap: 0.4rem;
+  margin-inline-start: 1.45rem; padding-inline-start: 1.25rem;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.settings-plugin-children .settings-plugin-row { flex-wrap: nowrap; }
+.settings-plugin-children .settings-plugin, .settings-agent-name { min-width: 0; overflow-wrap: anywhere; }
+.settings-agent-name { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+.settings-plugin-children button { flex: none; }
+.settings-plugins .settings-plugin:has(.switch:disabled) { cursor: default; }
+@media (max-width: 480px) {
+  .settings-plugin-children { margin-inline-start: 1rem; padding-inline-start: 0.75rem; }
+  .settings-plugin-row .settings-plugin { gap: 0.35rem; }
+}
 .plugin-registry-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .plugin-registry-row .select-menu { flex: 0 1 13rem; min-width: 10.5rem; }
 .plugin-registry-row .select-menu-trigger { min-height: 32px; padding: 0.25rem 0.65rem; font-size: 0.84rem; }

@@ -4,7 +4,7 @@ import {
   catalogQuotaQuerySchema, catalogSessionAppendSchema, catalogSessionGoalQuerySchema, catalogSessionReadQuerySchema, catalogSessionsQuerySchema,
 } from "../../protocol/console.js";
 import { z } from "zod";
-import { PLUGIN_REGISTRY_CHOICES, nameSchema, uuidSchema } from "../../protocol/index.js";
+import { PLUGIN_REGISTRY_CHOICES, nameSchema, nativeSessionIdSchema, uuidSchema } from "../../protocol/index.js";
 import { parseNpmSpec } from "../../shared/npm-spec.js";
 import { DEV_BUILD } from "../../shared/build-mode.js";
 import { errorMessage } from "../../shared/diagnostics.js";
@@ -80,7 +80,7 @@ const setPluginRegistrySchema = z.strictObject({ source: z.enum(PLUGIN_REGISTRY_
  */
 async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMessage, res: ServerResponse, segments: string[]): Promise<void> {
   const workerId = decodeSegment(segments[2]);
-  const action = segments.length === 4 ? "install" : segments[4] as "update" | "uninstall";
+  const action = segments.length === 4 ? "install" : segments[4] as "update" | "uninstall" | "enable" | "disable";
   const worker = ctx.store.getWorker(workerId);
   if (!worker) {
     json(res, 404, { error: `unknown worker ${workerId}` });
@@ -93,7 +93,15 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
   const body = await readBody(req);
   let command: PluginCommand;
   let uninstallBeforeInstall: string | null = null;
-  if (action === "install") {
+  if (action === "install" && typeof body === "object" && body && "providerId" in body) {
+    const parsed = z.strictObject({ providerId: nameSchema, agentId: nameSchema, enabled: z.boolean() }).safeParse(body);
+    const provider = parsed.success && worker.runtime?.providers?.find(p => p.id === parsed.data.providerId);
+    if (!parsed.success || !provider || provider.disabled || !provider.agents.some(a => a.id === parsed.data.agentId && !a.dedicated)) {
+      json(res, 400, { error: "unknown or reserved provider agent" });
+      return;
+    }
+    command = { action: "provider_set", ...parsed.data };
+  } else if (action === "install") {
     const parsed = installPluginSchema.safeParse(body);
     if (!parsed.success) {
       json(res, 400, { error: "invalid plugin request body" });
@@ -108,12 +116,19 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
     }
   } else {
     const pluginId = decodeSegment(segments[3]);
-    const plugin = worker.plugins.find(entry => entry.id === pluginId);
+    const plugin = worker.plugins.find(entry => entry.id === pluginId && !entry.providerId)
+      ?? worker.runtime?.providers?.find(entry => entry.id === pluginId);
     if (!plugin) {
       json(res, 404, { error: `unknown plugin ${pluginId} on worker ${workerId}` });
       return;
     }
-    if (action === "update") {
+    if (action === "enable" || action === "disable") {
+      if (!("agents" in plugin) || plugin.disabled === undefined) {
+        json(res, 409, { error: "请先更新 Worker 以启用插件总开关" });
+        return;
+      }
+      command = { action: "provider_set", providerId: pluginId, enabled: action === "enable" };
+    } else if (action === "update") {
       if (plugin.source.kind === "local" || !plugin.source.package) {
         json(res, 400, { error: `plugin ${pluginId} is a local plugin and cannot be updated from a registry` });
         return;
@@ -148,6 +163,7 @@ async function handlePluginManagement(ctx: CatalogRouteContext, req: IncomingMes
       ...(result.pluginId && { pluginId: result.pluginId }),
       ...(result.source && { source: result.source }),
       ...(result.unchanged !== undefined && { unchanged: result.unchanged }),
+      ...(result.heldBack && { heldBack: result.heldBack }),
     });
   } catch (err) {
     const status = err instanceof ContextQueryError ? (err.code === "offline" ? 503 : 504) : 502;
@@ -217,6 +233,8 @@ export async function handleCatalogRoute(
         const options = registry.options(device.workerId);
         const summaries = registry.projectSummaries(device.workerId);
         const activity = ctx.sessionIndex?.lastActivity(device.workerId) ?? new Map<string, string>();
+        const sessionWorkspaces = device.plugins.some(plugin => plugin.providerId)
+          ? ctx.sessionIndex?.sessionWorkspaces(device.workerId) : undefined;
         const note = registry.note(device.workerId);
         const lastSync = ctx.sessionSync?.lastSync(device.workerId);
         return {
@@ -227,7 +245,10 @@ export async function handleCatalogRoute(
             contexts: plugin.contexts.map(context => {
               const summary = summaries.get(context.path);
               const lastSessionAt = activity.get(context.path);
-              return { ...context, ...(summary && { summary }), ...(lastSessionAt && { lastSessionAt }) };
+              return {
+                ...context, ...(summary && { summary }), ...(lastSessionAt && { lastSessionAt }),
+                ...(plugin.providerId && { hasSessions: sessionWorkspaces?.get(plugin.id)?.has(context.path) ?? false }),
+              };
             }),
           } : plugin),
           ...(options && { options }),
@@ -294,6 +315,10 @@ export async function handleCatalogRoute(
       json(res, 404, { error: `unknown worker ${workerId}` });
       return true;
     }
+    if (worker.runtime?.providers?.some(provider => provider.id === pluginId)) {
+      await handlePluginManagement(ctx, req, res, segments);
+      return true;
+    }
     if (!worker.plugins.some(plugin => plugin.id === pluginId)) {
       json(res, 404, { error: `unknown plugin ${pluginId} on worker ${workerId}` });
       return true;
@@ -322,7 +347,7 @@ export async function handleCatalogRoute(
 
 async function handleSessionAppend(ctx: CatalogRouteContext, req: IncomingMessage, res: ServerResponse, sessionId: string): Promise<void> {
   const parsed = catalogSessionAppendSchema.safeParse(await readBody(req));
-  if (!parsed.success || !uuidSchema.safeParse(sessionId).success) {
+  if (!parsed.success || !nativeSessionIdSchema.safeParse(sessionId).success) {
     json(res, 400, { error: "会话或追加消息无效" });
     return;
   }
@@ -498,7 +523,7 @@ async function handleSessionsRoute(
     return true;
   }
   const sessionId = decodeSegment(segments[3]);
-  if (!uuidSchema.safeParse(sessionId).success) {
+  if (!nativeSessionIdSchema.safeParse(sessionId).success || (!raw.pluginId && !uuidSchema.safeParse(sessionId).success)) {
     json(res, 400, { error: "invalid session id" });
     return true;
   }

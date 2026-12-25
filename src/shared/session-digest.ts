@@ -9,7 +9,7 @@ import type { SessionListResult } from "../protocol/worker-ws.js";
  */
 export function sessionListDigest(sessions: SessionListResult["sessions"]): string {
   const lines = sessions
-    .map(entry => [entry.sessionId, entry.updatedAt, entry.sizeBytes, entry.title ?? "", entry.resumable ? 1 : 0].join("\u001f"))
+    .map(entry => [entry.pluginId, entry.sessionId, entry.updatedAt, entry.sizeBytes, entry.title ?? "", entry.resumable ? 1 : 0].join("\u001f"))
     .sort();
   return createHash("sha256").update(lines.join("\n")).digest("hex");
 }

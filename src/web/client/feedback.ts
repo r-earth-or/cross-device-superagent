@@ -6,7 +6,7 @@ import { hideSurface, showSurface } from "./motion.js";
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function toast(text: string): void {
+export function toast(text: string, durationMs = 3500): void {
   const node = $("toast") as HTMLElement & { showPopover?: () => void; hidePopover?: () => void };
   node.textContent = text;
   try {
@@ -26,7 +26,7 @@ export function toast(text: string): void {
         } catch { /* ignore */ }
       },
     });
-  }, 3500);
+  }, durationMs);
 }
 
 export function errorText(error: unknown): string {

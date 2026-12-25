@@ -6,7 +6,7 @@ import { TLSSocket } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { DEV_PLUGIN_REGISTRY_PATH, WORKER_SOCKET_ID_HEADER } from "../protocol/worker-ws.js";
-import { isExactVersion, isNpmPackageName } from "../shared/npm-spec.js";
+import { compareSemver, isExactVersion, isNpmPackageName } from "../shared/npm-spec.js";
 import { bearer } from "./auth-config.js";
 import { json } from "./http-helpers.js";
 
@@ -23,6 +23,7 @@ interface PackageJson {
   name?: unknown;
   version?: unknown;
   files?: unknown;
+  superagent?: unknown;
   dependencies?: Record<string, unknown>;
 }
 
@@ -32,6 +33,7 @@ interface PackedPackage {
   tarball: Buffer;
   integrity: string;
   fingerprint: string;
+  superagent?: Record<string, unknown>;
 }
 
 interface PackageSource {
@@ -39,6 +41,7 @@ interface PackageSource {
   name: string;
   version: string;
   files: string[];
+  superagent?: Record<string, unknown>;
 }
 
 export interface DevPluginRegistryOptions {
@@ -144,11 +147,15 @@ function discoverSources(pluginDirs: string[]): Map<string, PackageSource> {
     const pkg = readPackageJson(dir);
     if (!pkg || typeof pkg.name !== "string" || !isNpmPackageName(pkg.name)) continue;
     if (typeof pkg.version !== "string" || !isExactVersion(pkg.version)) continue;
+    const superagent = pkg.superagent && typeof pkg.superagent === "object" && !Array.isArray(pkg.superagent)
+      ? pkg.superagent as Record<string, unknown>
+      : undefined;
     map.set(`${pkg.name}@${pkg.version}`, {
       dir,
       name: pkg.name,
       version: pkg.version,
       files: collectFiles(dir, pkg),
+      ...(superagent && { superagent }),
     });
     for (const [depName, depVersion] of Object.entries(pkg.dependencies ?? {})) {
       if (!isNpmPackageName(depName) || typeof depVersion !== "string" || !isExactVersion(depVersion)) continue;
@@ -261,7 +268,10 @@ export function createDevPluginRegistryHandler(options: DevPluginRegistryOptions
     if (cached && cached.fingerprint === fingerprint) return cached;
     const tarball = buildTarball(source);
     const integrity = `sha512-${createHash("sha512").update(tarball).digest("base64")}`;
-    const packed: PackedPackage = { name: source.name, version: source.version, tarball, integrity, fingerprint };
+    const packed: PackedPackage = {
+      name: source.name, version: source.version, tarball, integrity, fingerprint,
+      ...(source.superagent && { superagent: source.superagent }),
+    };
     cache.set(key, packed);
     return packed;
   };
@@ -270,12 +280,23 @@ export function createDevPluginRegistryHandler(options: DevPluginRegistryOptions
     const dirs = options.pluginDirs ?? defaultPluginDirs();
     const sources = discoverSources(dirs);
     if (versionOrTag === "latest") {
-      const matches = [...sources.values()].filter(entry => entry.name === pkgName);
+      const matches = [...sources.values()]
+        .filter(entry => entry.name === pkgName)
+        .sort((a, b) => compareSemver(a.version, b.version));
       if (!matches.length) return null;
       return packIfNeeded(matches[matches.length - 1]);
     }
     const found = sources.get(`${pkgName}@${versionOrTag}`);
     return found ? packIfNeeded(found) : null;
+  };
+
+  const resolvePackument = (pkgName: string): PackedPackage[] => {
+    const dirs = options.pluginDirs ?? defaultPluginDirs();
+    const sources = discoverSources(dirs);
+    return [...sources.values()]
+      .filter(entry => entry.name === pkgName)
+      .sort((a, b) => compareSemver(a.version, b.version))
+      .map(packIfNeeded);
   };
 
   return async function handleDevPluginRegistry(
@@ -331,6 +352,43 @@ export function createDevPluginRegistryHandler(options: DevPluginRegistryOptions
       return true;
     }
 
+    // Packument route: /<encodedPkg> or unencoded /@scope/<name>
+    const decodedFirst = rest.length >= 1 ? safeDecode(rest[0]) : null;
+    const isUnencodedScopedPackument = rest.length === 2 && Boolean(decodedFirst?.startsWith("@") && !decodedFirst.includes("/"));
+    if (rest.length === 1 || isUnencodedScopedPackument) {
+      const pkgName = rest.length === 1
+        ? decodedFirst
+        : (() => {
+            const name = safeDecode(rest[1]);
+            return decodedFirst && name ? `${decodedFirst}/${name}` : null;
+          })();
+      if (!pkgName || !isNpmPackageName(pkgName)) {
+        json(res, 404, { error: "package not found in center dev registry" });
+        return true;
+      }
+      const versions = resolvePackument(pkgName);
+      if (!versions.length) {
+        json(res, 404, { error: "package not found in center dev registry" });
+        return true;
+      }
+      const origin = requestOrigin(req);
+      const latestPacked = versions[versions.length - 1];
+      json(res, 200, {
+        name: pkgName,
+        "dist-tags": { latest: latestPacked.version },
+        versions: Object.fromEntries(versions.map(packed => [packed.version, {
+          name: packed.name,
+          version: packed.version,
+          ...(packed.superagent && { superagent: packed.superagent }),
+          dist: {
+            tarball: `${origin}${DEV_PLUGIN_REGISTRY_PATH}/-/tarball/${encodePkgName(packed.name)}/${packed.version}`,
+            integrity: packed.integrity,
+          },
+        }])),
+      });
+      return true;
+    }
+
     // Metadata route: /<encodedPkg>/<version|latest> or /@scope/<name>/<version|latest>
     let pkgName: string | null = null;
     let versionOrTag: string | null = null;
@@ -356,6 +414,7 @@ export function createDevPluginRegistryHandler(options: DevPluginRegistryOptions
     json(res, 200, {
       name: packed.name,
       version: packed.version,
+      ...(packed.superagent && { superagent: packed.superagent }),
       dist: {
         tarball: `${origin}${DEV_PLUGIN_REGISTRY_PATH}/-/tarball/${encodePkgName(packed.name)}/${packed.version}`,
         integrity: packed.integrity,

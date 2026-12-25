@@ -5,14 +5,15 @@ import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 
 import { z } from "zod";
-import { uuidSchema, type Dispatch, type Report, type Result, type Started } from "../protocol/index.js";
+import { nativeSessionIdSchema, uuidSchema, type Dispatch, type Report, type Result, type Started } from "../protocol/index.js";
 import { logError } from "../shared/diagnostics.js";
 
 const bindingSchema = z.object({
   bindingId: uuidSchema,
   /** The Worker plugin that owns the native session. */
   pluginId: z.string().min(1).max(128),
-  harnessSessionRef: uuidSchema,
+  harnessSessionRef: nativeSessionIdSchema,
+  providerId: z.string().optional(),
   taskId: uuidSchema,
   dispatchId: uuidSchema,
   goal: z.string(),
@@ -61,6 +62,7 @@ function openWorkerDb(dbPath: string): DatabaseSync {
     CREATE TABLE IF NOT EXISTS bindings (
       binding_id TEXT PRIMARY KEY,
       plugin_id TEXT NOT NULL,
+      provider_id TEXT,
       harness_session_ref TEXT NOT NULL,
       task_id TEXT NOT NULL,
       dispatch_id TEXT NOT NULL,
@@ -71,6 +73,9 @@ function openWorkerDb(dbPath: string): DatabaseSync {
       status TEXT NOT NULL
     )
   `);
+  if (!db.prepare("PRAGMA table_info(bindings)").all().some(column => column.name === "provider_id")) {
+    db.exec("ALTER TABLE bindings ADD COLUMN provider_id TEXT");
+  }
   return db;
 }
 
@@ -108,7 +113,7 @@ export function openState(stateDir: string): WorkerState {
 
 export function newBinding(
   state: WorkerState,
-  input: { taskId: string; dispatchId: string; goal: string; workspace: string; pluginId: string; harnessSessionRef?: string },
+  input: { taskId: string; dispatchId: string; goal: string; workspace: string; pluginId: string; providerId?: string; harnessSessionRef?: string },
 ): BindingRecord {
   const bindingId = randomUUID();
   const harnessSessionRef = input.harnessSessionRef ?? randomUUID();
@@ -116,6 +121,7 @@ export function newBinding(
   const record: BindingRecord = {
     bindingId,
     pluginId: input.pluginId,
+    ...(input.providerId && { providerId: input.providerId }),
     harnessSessionRef,
     taskId: input.taskId,
     dispatchId: input.dispatchId,
@@ -133,6 +139,7 @@ function parseBindingRow(bindingId: string, row: Record<string, unknown>): Bindi
   const parsed = bindingSchema.safeParse({
     bindingId: row.binding_id,
     pluginId: row.plugin_id,
+    ...(row.provider_id ? { providerId: row.provider_id } : {}),
     harnessSessionRef: row.harness_session_ref,
     taskId: row.task_id,
     dispatchId: row.dispatch_id,
@@ -160,10 +167,11 @@ export function saveBinding(state: WorkerState, record: BindingRecord): void {
     db.prepare(`
       INSERT INTO bindings (
         binding_id, plugin_id, harness_session_ref, task_id, dispatch_id,
-        goal, workspace, capability, created_at, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        goal, workspace, capability, created_at, status, provider_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(binding_id) DO UPDATE SET
         plugin_id = excluded.plugin_id,
+        provider_id = excluded.provider_id,
         harness_session_ref = excluded.harness_session_ref,
         task_id = excluded.task_id,
         dispatch_id = excluded.dispatch_id,
@@ -182,7 +190,7 @@ export function saveBinding(state: WorkerState, record: BindingRecord): void {
       validated.workspace,
       validated.capability,
       validated.createdAt,
-      validated.status,
+      validated.status, validated.providerId ?? null,
     );
   });
 }
@@ -192,7 +200,7 @@ export function loadBinding(state: WorkerState, bindingId: string): BindingRecor
   return withBindingsDb(state, db => {
     const row = db.prepare(`
       SELECT binding_id, plugin_id, harness_session_ref, task_id, dispatch_id,
-             goal, workspace, capability, created_at, status
+             goal, workspace, capability, created_at, status, provider_id
       FROM bindings WHERE binding_id = ?
     `).get(bindingId) as Record<string, unknown> | undefined;
     return row ? parseBindingRow(bindingId, row) : null;
@@ -203,7 +211,7 @@ export function listBindings(state: WorkerState): BindingRecord[] {
   return withBindingsDb(state, db => {
     const rows = db.prepare(`
       SELECT binding_id, plugin_id, harness_session_ref, task_id, dispatch_id,
-             goal, workspace, capability, created_at, status
+             goal, workspace, capability, created_at, status, provider_id
       FROM bindings ORDER BY created_at, rowid
     `).all() as Record<string, unknown>[];
     const out: BindingRecord[] = [];
@@ -324,13 +332,14 @@ export class WorkerJournal {
       .map(row => JSON.parse(String(row.record)));
   }
 
-  hasUncertainSession(harnessSessionRef: string): boolean {
+  hasUncertainSession(harnessSessionRef: string, pluginId: string): boolean {
     return Boolean(this.database.prepare(`
       SELECT 1 FROM deliveries
       WHERE json_extract(record, '$.uncertain') = 1
         AND json_extract(record, '$.intent.harnessSessionRef') = ?
+        AND json_extract(record, '$.dispatch.pluginId') = ?
       LIMIT 1
-    `).get(harnessSessionRef));
+    `).get(harnessSessionRef, pluginId));
   }
 
   enqueueReport(body: Report): string {

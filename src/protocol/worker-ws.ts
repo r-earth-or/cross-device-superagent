@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { FS_LIST_MAX_ENTRIES, FS_QUERY_MAX_CHARS } from "../shared/fs-list.js";
 import {
-  PLUGIN_REGISTRY_CHOICES, dispatchSchema, nameSchema, pluginSourceSchema, receiptSchema, registerSchema, reportSchema, resultSchema, startedSchema, uuidSchema,
+  PLUGIN_REGISTRY_CHOICES, dispatchSchema, nameSchema, nativeSessionIdSchema, pluginSourceSchema, receiptSchema, registerSchema, reportSchema, resultSchema, startedSchema, uuidSchema,
 } from "./index.js";
 
 export const WORKER_SOCKET_PATH = "/worker/ws";
@@ -30,18 +30,18 @@ const workspacePath = z.string().min(1).max(4096);
 // a query without one to whichever of its plugins knows the session.
 const pluginIdField = nameSchema.optional();
 export const contextQuerySchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("list_sessions"), workspace: workspacePath }),
+  z.strictObject({ kind: z.literal("list_sessions"), workspace: workspacePath, pluginIds: z.array(nameSchema).max(32).optional() }),
   z.strictObject({
     kind: z.literal("search_sessions"), workspace: workspacePath, pluginId: nameSchema,
     keyword: z.string().trim().min(1).max(120),
     candidates: z.array(z.strictObject({
-      sessionId: uuidSchema, updatedAt: z.string().min(1).max(64), sizeBytes: z.number().int().nonnegative(),
+      sessionId: nativeSessionIdSchema, updatedAt: z.string().min(1).max(64), sizeBytes: z.number().int().nonnegative(),
     })).min(1).max(12),
   }),
   z.strictObject({
     kind: z.literal("read_session"),
     workspace: workspacePath,
-    sessionId: uuidSchema,
+    sessionId: nativeSessionIdSchema,
     pluginId: pluginIdField,
     offsetBytes: z.number().int().min(0).max(512 * 1024 * 1024).optional(),
     limitBytes: z.number().int().min(1).max(CONTEXT_READ_MAX_BYTES).optional(),
@@ -49,7 +49,7 @@ export const contextQuerySchema = z.discriminatedUnion("kind", [
   }),
   // Device index material (INDEX_READ_CAPABILITY workers only): a compact
   // outline of one session, and the project's description files.
-  z.strictObject({ kind: z.literal("session_outline"), workspace: workspacePath, sessionId: uuidSchema, pluginId: pluginIdField }),
+  z.strictObject({ kind: z.literal("session_outline"), workspace: workspacePath, sessionId: nativeSessionIdSchema, pluginId: pluginIdField }),
   z.strictObject({ kind: z.literal("project_docs"), workspace: workspacePath }),
   // Live usage limits for a plugin that declares QUOTA_CAPABILITY.
   z.strictObject({ kind: z.literal("read_quota"), pluginId: nameSchema }),
@@ -120,7 +120,7 @@ export const runQuestionBodySchema = z.strictObject({
 export type RunQuestionBody = z.infer<typeof runQuestionBodySchema>;
 
 export const sessionListEntrySchema = z.strictObject({
-  sessionId: uuidSchema,
+  sessionId: nativeSessionIdSchema,
   updatedAt: z.string().min(1).max(64),
   sizeBytes: z.number().int().min(0),
   title: z.string().max(256).nullable(),
@@ -140,7 +140,7 @@ export const sessionListResultSchema = z.strictObject({
  */
 export const SESSION_SOURCE_FORMATS = ["claude-code-jsonl", "codex-thread-items"] as const;
 export const sessionReadResultSchema = z.strictObject({
-  sessionId: uuidSchema,
+  sessionId: nativeSessionIdSchema,
   workspace: workspacePath,
   excerpt: z.string().max(CONTEXT_READ_MAX_BYTES + 1024),
   truncated: z.boolean(),
@@ -206,7 +206,7 @@ export const sessionDigestSchema = z.strictObject({
 export type SessionDigest = z.infer<typeof sessionDigestSchema>;
 
 export const sessionOutlineSchema = z.strictObject({
-  sessionId: uuidSchema,
+  sessionId: nativeSessionIdSchema,
   updatedAt: z.string().min(1).max(64),
   sizeBytes: z.number().int().min(0),
   aiTitle: z.string().max(256).nullable(),
@@ -221,7 +221,7 @@ export const sessionOutlineSchema = z.strictObject({
   /** The harness's own goal for the session (Codex `/goal`). */
   goal: z.strictObject({ objective: z.string().max(1200), status: z.string().max(64) }).nullable().optional(),
   /** The session this one was forked from; read it for the earlier history. */
-  forkedFromId: uuidSchema.nullable().optional(),
+  forkedFromId: nativeSessionIdSchema.nullable().optional(),
 });
 export const PROJECT_DOCS_MAX_TEXT = 64 * 1024;
 export const projectDocsSchema = z.strictObject({
@@ -238,8 +238,8 @@ export const projectDocsSchema = z.strictObject({
 export const contextResultBodySchema = z.union([
   sessionListResultSchema,
   z.strictObject({
-    matches: z.array(z.strictObject({ sessionId: uuidSchema, field: z.enum(["goal", "prompt", "summary", "transcript"]) })).max(12),
-    incomplete: z.array(uuidSchema).max(12),
+    matches: z.array(z.strictObject({ sessionId: nativeSessionIdSchema, field: z.enum(["goal", "prompt", "summary", "transcript"]) })).max(12),
+    incomplete: z.array(nativeSessionIdSchema).max(12),
   }),
   sessionReadResultSchema,
   z.strictObject({ outline: sessionOutlineSchema }),
@@ -268,12 +268,19 @@ const fsListingSchema = z.strictObject({
 // what the user asked for in the console.
 const npmPackageName = z.string().min(1).max(214);
 const exactVersion = z.string().min(1).max(64);
+export const pluginHeldBackSchema = z.strictObject({
+  latestVersion: exactVersion,
+  minWorkerVersion: exactVersion.optional(),
+  apiVersion: z.number().int().min(1).max(1000).optional(),
+});
+export type PluginHeldBack = z.infer<typeof pluginHeldBackSchema>;
 export const pluginResultBodySchema = z.discriminatedUnion("ok", [
   z.strictObject({
     ok: z.literal(true),
     pluginId: nameSchema.optional(),
     source: pluginSourceSchema.optional(),
     unchanged: z.boolean().optional(),
+    heldBack: pluginHeldBackSchema.optional(),
     registry: z.enum(PLUGIN_REGISTRY_CHOICES).optional(),
   }),
   z.strictObject({ ok: z.literal(false), error: z.string().max(2048) }),
@@ -295,6 +302,7 @@ export const workerUpdateResultBodySchema = z.discriminatedUnion("ok", [
 export type WorkerUpdateResultBody = z.infer<typeof workerUpdateResultBodySchema>;
 
 export type PluginCommand =
+  | { action: "provider_set"; providerId: string; agentId?: string; enabled: boolean }
   | { action: "install"; package: string; version?: string }
   | { action: "uninstall"; pluginId: string }
   | { action: "set_registry"; source: (typeof PLUGIN_REGISTRY_CHOICES)[number] };
@@ -377,6 +385,7 @@ export const centerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("plugin_install"), requestId: uuidSchema,
     package: npmPackageName, version: exactVersion.optional(),
   }),
+  z.strictObject({ type: z.literal("provider_set"), requestId: uuidSchema, providerId: nameSchema, agentId: nameSchema.optional(), enabled: z.boolean() }),
   z.strictObject({ type: z.literal("plugin_uninstall"), requestId: uuidSchema, pluginId: nameSchema }),
   z.strictObject({ type: z.literal("plugin_registry_set"), requestId: uuidSchema, source: z.enum(PLUGIN_REGISTRY_CHOICES) }),
   z.strictObject({ type: z.literal("worker_update"), requestId: uuidSchema, release: workerReleaseSchema }),

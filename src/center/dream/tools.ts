@@ -336,6 +336,7 @@ export function buildDreamTools(ctx: DreamToolContext): ExtraToolSpec[] {
               // Fall back to persisted session_index when live query fails.
             }
           }
+          sessions = sessions.filter(entry => meta.harnesses.includes(entry.pluginId));
           workspaceEntries.push({
             workspace,
             ...(meta.displayName && { displayName: meta.displayName }),
