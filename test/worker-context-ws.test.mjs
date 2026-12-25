@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -43,7 +43,7 @@ function assistantLine(blocks) {
 // onContextResult hook. The worker runs as a real child process with an
 // isolated HOME carrying a fake ~/.claude/projects tree.
 async function relayFixture(t) {
-  const directory = mkdtempSync("/tmp/sa-context-relay-");
+  const directory = realpathSync(mkdtempSync("/tmp/sa-context-relay-"));
   const workspace = path.join(directory, "workspace");
   mkdirSync(workspace);
   const home = path.join(directory, "home");

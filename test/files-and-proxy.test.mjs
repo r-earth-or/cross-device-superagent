@@ -47,6 +47,18 @@ function setupFixture(t) {
   return { dir, workspaceDir, cliToken: env.SUPERAGENT_CLI_TOKEN, workerId: env.SUPERAGENT_WORKER_ID, workerToken: env.SUPERAGENT_WORKER_TOKEN };
 }
 
+function manageProxyTest(t, center) {
+  const resources = {};
+  t.after(async () => {
+    // Stop reconnects and release upgraded sockets before waiting for servers to close.
+    resources.ws?.terminate();
+    resources.client?.close();
+    resources.tunnel?.closeAll();
+    await center.close();
+  });
+  return resources;
+}
+
 async function minimalDocxBuffer(text) {
   const zip = new JSZip();
   zip.file("[Content_Types].xml",
@@ -91,7 +103,7 @@ test("cross-worker file transfer, docx preview, center workspace confinement, an
     stateDir: dir,
     proxyPorts: { portStart: 0, useEphemeral: true },
   });
-  t.after(() => center.close());
+  const resources = manageProxyTest(t, center);
   const base = `http://127.0.0.1:${center.port}`;
 
   // Spin up a local mock HTTP + WebSocket server on an ephemeral port to simulate a Worker web app.
@@ -136,13 +148,13 @@ test("cross-worker file transfer, docx preview, center workspace confinement, an
   });
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   t.after(() => {
+    for (const socket of upstreamWss.clients) socket.terminate();
     upstreamWss.close();
     return new Promise(resolve => upstream.close(resolve));
   });
   const upstreamPort = upstream.address().port;
 
   // Connect a real WorkerSocketClient with createWorkerTunnelHandler wired.
-  let tunnel;
   const client = new WorkerSocketClient(
     `ws://127.0.0.1:${center.port}/worker/ws`,
     wToken,
@@ -171,12 +183,9 @@ test("cross-worker file transfer, docx preview, center workspace confinement, an
       else if (msg.type === "proxy_ws_close") tunnel.handleProxyWsClose(msg);
     },
   );
-  tunnel = createWorkerTunnelHandler(m => client.send(m));
+  const tunnel = createWorkerTunnelHandler(m => client.send(m));
+  Object.assign(resources, { client, tunnel });
   client.connect();
-  t.after(() => {
-    tunnel.closeAll();
-    client.close();
-  });
 
   // Wait until Worker registers online.
   const deadline = Date.now() + 5000;
@@ -317,6 +326,7 @@ test("cross-worker file transfer, docx preview, center workspace confinement, an
   // WebSocket upgrade & bidirectional message echo through the dynamic port origin.
   const wsUrl = slot.origin.replace(/^http/, "ws") + "/ws";
   const clientWs = new WebSocket(wsUrl, { headers: { cookie: slotCookie } });
+  resources.ws = clientWs;
   await once(clientWs, "open");
   clientWs.send("hello-hmr");
   const [wsReply] = await once(clientWs, "message");
@@ -405,7 +415,7 @@ test("subdomain previewDomain mode serves HTTP and WebSocket upgrades through th
     stateDir: dir,
     proxyPorts: { previewDomain: "preview.local" },
   });
-  t.after(() => center.close());
+  const resources = manageProxyTest(t, center);
 
   const upstream = createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/plain" });
@@ -418,11 +428,11 @@ test("subdomain previewDomain mode serves HTTP and WebSocket upgrades through th
   });
   await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
   t.after(async () => {
+    for (const socket of upstreamWss.clients) socket.terminate();
     upstreamWss.close();
     await new Promise(resolve => upstream.close(resolve));
   });
 
-  let tunnel;
   const client = new WorkerSocketClient(
     `ws://127.0.0.1:${center.port}/worker/ws`,
     wToken,
@@ -437,9 +447,9 @@ test("subdomain previewDomain mode serves HTTP and WebSocket upgrades through th
       else if (msg.type === "proxy_ws_close") tunnel.handleProxyWsClose(msg);
     },
   );
-  tunnel = createWorkerTunnelHandler(m => client.send(m));
+  const tunnel = createWorkerTunnelHandler(m => client.send(m));
+  Object.assign(resources, { client, tunnel });
   client.connect();
-  t.after(() => { tunnel.closeAll(); client.close(); });
 
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
@@ -481,6 +491,7 @@ test("subdomain previewDomain mode serves HTTP and WebSocket upgrades through th
   const ws = new WebSocket(`ws://127.0.0.1:${center.port}/ws`, {
     headers: { host: slotHost, cookie: slotCookie },
   });
+  resources.ws = ws;
   await once(ws, "open");
   ws.send("ping-sub");
   const [wsMsg] = await once(ws, "message");
@@ -492,7 +503,7 @@ test("subdomain previewDomain mode serves HTTP and WebSocket upgrades through th
 test("outputs endpoint filters missing center/online-worker files, keeps offline entries, and prunes on 404 read", { timeout: 15000 }, async t => {
   const { dir, workspaceDir, cliToken, workerId, workerToken: wToken } = setupFixture(t);
   const center = await startCenter({ host: "127.0.0.1", port: 0, stateDir: dir });
-  t.after(() => center.close());
+  const resources = manageProxyTest(t, center);
   const base = `http://127.0.0.1:${center.port}`;
 
   const remoteDir = join(dir, "remote-docs");
@@ -511,7 +522,6 @@ test("outputs endpoint filters missing center/online-worker files, keeps offline
   const offlineWorkerId = "offline-worker-1";
   const offlineRemote = "/nonexistent/offline-note.md";
 
-  let tunnel;
   const client = new WorkerSocketClient(
     `ws://127.0.0.1:${center.port}/worker/ws`,
     wToken,
@@ -535,9 +545,9 @@ test("outputs endpoint filters missing center/online-worker files, keeps offline
       else if (msg.type === "fs_list") void tunnel.handleFsList(msg);
     },
   );
-  tunnel = createWorkerTunnelHandler(m => client.send(m));
+  const tunnel = createWorkerTunnelHandler(m => client.send(m));
+  Object.assign(resources, { client, tunnel });
   client.connect();
-  t.after(() => { tunnel.closeAll(); client.close(); });
 
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
