@@ -7,7 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import WebSocket from "ws";
 import { startCenter } from "../dist/center/index.js";
-import { DeviceRegistry } from "../dist/center/devices.js";
+import { DeviceRegistry, SUMMARY_MAX_CHARS, SUMMARY_SOFT_CHARS, SUMMARY_SPEC } from "../dist/center/devices.js";
 import { DreamManager } from "../dist/center/dream.js";
 import { SessionIndex } from "../dist/center/sessions.js";
 import { sessionListDigest } from "../dist/shared/session-digest.js";
@@ -357,6 +357,7 @@ test("dream: isolated dream Pi session reads main, watcher, and multi-harness ed
 
   const toolCalls = [];
   state.dreamScript = async ({ input }) => {
+    assert.ok(input.systemPrompt.includes(SUMMARY_SPEC));
     const tools = Object.fromEntries((input.extraTools ?? []).map(tool => [tool.name, tool]));
     const call = async (name, params) => {
       const res = await tools[name].execute(randomUUID(), params);
@@ -581,6 +582,7 @@ test("dream: enforces guardrails, per-device consent, concurrency lock, and exac
   await api("POST", "/console/dream/settings", { devices: { [workerId]: { allowDream: true } } });
   let releaseDream;
   const gate = new Promise(resolve => { releaseDream = resolve; });
+  const longSummary = "认证服务。\n【近期进展】".padEnd(SUMMARY_SOFT_CHARS + 1, "字");
   state.dreamScript = async ({ input }) => {
     const tools = Object.fromEntries((input.extraTools ?? []).map(tool => [tool.name, tool]));
     await gate;
@@ -598,15 +600,18 @@ test("dream: enforces guardrails, per-device consent, concurrency lock, and exac
       slug: "new-temp",
       content: "# Temp Topic\n",
     });
-    // >120 chars project summary succeeds (soft constraint) with non-blocking warning
-    const longSummary = "这是一个用于验证软提示词约束的临时项目摘要内容，".repeat(7);
-    const sumRes = await tools.dream_update_project_summary.execute(randomUUID(), {
-      workerId,
-      workspace: WORKSPACE,
-      text: longSummary,
-    });
-    assert.equal(sumRes.isError, false);
-    assert.match(JSON.parse(sumRes.content[0].text).warning, /soft guideline/i);
+    // The guideline is advisory, and the hard limit reports the actual saved length.
+    const update = async text => {
+      const result = await tools.dream_update_project_summary.execute(randomUUID(), { workerId, workspace: WORKSPACE, text });
+      assert.equal(result.isError, false);
+      return JSON.parse(result.content[0].text);
+    };
+    assert.equal((await update(longSummary.slice(0, SUMMARY_SOFT_CHARS))).warning, undefined);
+    const capped = await update("字".repeat(SUMMARY_MAX_CHARS + 1));
+    assert.equal(capped.chars, SUMMARY_MAX_CHARS);
+    assert.match(capped.warning, /truncated/);
+    assert.equal(handle.store.getProjectSummary(workerId, WORKSPACE).text.length, SUMMARY_MAX_CHARS);
+    assert.match((await update(longSummary)).warning, /soft guideline/i);
 
     await tools.dream_finish.execute(randomUUID(), { summary: "mutated state" });
   };
@@ -627,7 +632,7 @@ test("dream: enforces guardrails, per-device consent, concurrency lock, and exac
   const mutatedCat = await api("GET", "/console/catalog");
   const mutatedSum = mutatedCat.payload.devices.find(d => d.workerId === workerId)
     ?.plugins?.[0]?.contexts?.find(c => c.path === WORKSPACE)?.summary;
-  assert.match(mutatedSum?.text ?? "", /软提示词约束/);
+  assert.equal(mutatedSum?.text, longSummary);
 
   const rbRes = await api("POST", `/console/dream/runs/${runId}/rollback`, {});
   assert.equal(rbRes.status, 200);

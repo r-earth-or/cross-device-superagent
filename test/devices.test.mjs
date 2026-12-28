@@ -9,9 +9,10 @@ import test from "node:test";
 import WebSocket from "ws";
 import { startCenter } from "../dist/center/index.js";
 import { SUMMARY_SYSTEM_PROMPT } from "../dist/center/project-summary.js";
+import { inspectListDir, inspectReadFile, inspectSearchFiles, workspaceRootHelpers } from "../dist/center/edge-inspect.js";
 import { CenterStore } from "../dist/center/store.js";
 import {
-  DeviceRegistry, PROFILE_PENDING_TTL_MS, inspectDevice, routingDevices,
+  DeviceRegistry, PROFILE_PENDING_TTL_MS, SUMMARY_MAX_CHARS, SUMMARY_SPEC, inspectDevice, routingDevices,
 } from "../dist/center/devices.js";
 import { installAgentPrompt, installScript, publicOrigin } from "../dist/center/routes/devices.js";
 
@@ -338,6 +339,13 @@ async function callTool(input, name, params = {}) {
 
 test("enrollment with profile consent has an agent explore each project through read-only tools, without a task", { timeout: 20000 }, async t => {
   const runs = [];
+  const headline = "project-a 是基于 TypeScript 的登录服务。";
+  const fullSummary = [
+    headline,
+    "【模块分工】" + "登录模块处理登录后的回调和跳转。".repeat(20),
+    "【近期进展】正在修复登录后总是跳回首页的问题。",
+    "【工作约定】修改跳转逻辑时补充回归测试。",
+  ].join("\n");
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   t.after(() => release());
@@ -351,7 +359,7 @@ test("enrollment with profile consent has an agent explore each project through 
     seen.escape = await callTool(input, "project_read_file", { path: "../../etc/passwd" });
     seen.listEscape = await callTool(input, "project_list_dir", { path: "/etc" });
     await gate;
-    seen.finish = await callTool(input, "project_finish", { summary: "  project-a 是登录服务（TypeScript），用户最近在修登录跳转。  " });
+    seen.finish = await callTool(input, "project_finish", { summary: `  ${fullSummary}  ` });
     return "（最后一条回复，不会被采用）";
   } });
   const enrolled = await api("POST", "/console/devices/enroll", {
@@ -369,7 +377,10 @@ test("enrollment with profile consent has an agent explore each project through 
     [user]: OUTLINE(user, { aiTitle: "修复登录跳转", firstPrompt: "登录后跳回首页了", recentPrompts: ["再加个测试"], compactSummary: "用户在 auth 模块里修 redirect" }),
     [empty]: OUTLINE(empty, { userTurns: 0 }),
   };
-  const docs = { workspace: "/tmp/project-a", subdirs: ["web"], files: [{ path: "README.md", bytes: 20, truncated: false, text: "# project-a 登录服务" }] };
+  const docs = { workspace: "/tmp/project-a", subdirs: ["web"], files: [
+    { path: "README.md", bytes: 20, truncated: false, text: "# project-a 登录服务" },
+    { path: "web/README.md", bytes: 4100, truncated: false, text: "a".repeat(4100) },
+  ] };
   const worker = indexWorker(base, workerId, token, listed, outlines, docs);
   await until(() => runs.length === 1 && runs[0].seen.listEscape, "agent explored");
   const summaryOf = async () => {
@@ -384,6 +395,8 @@ test("enrollment with profile consent has an agent explore each project through 
 
   const { input, seen } = runs[0];
   assert.equal(input.systemPrompt, SUMMARY_SYSTEM_PROMPT);
+  assert.ok(input.systemPrompt.includes(SUMMARY_SPEC));
+  assert.equal(input.tools.find(t => t.name === "project_finish").parameters.properties.summary.maxLength, SUMMARY_MAX_CHARS);
   assert.ok(input.kickoff.includes(workerId));
   assert.ok(input.kickoff.includes("/tmp/project-a"));
   assert.ok(input.kickoff.includes("claude-code"));
@@ -393,6 +406,8 @@ test("enrollment with profile consent has an agent explore each project through 
   ]);
   assert.deepEqual(seen.overview.entries, ["package.json", "src/"]);
   assert.equal(seen.overview.files[0].text, "# project-a 登录服务");
+  assert.equal(seen.overview.files[1].truncated, true);
+  assert.equal(seen.overview.files[1].text.length, 4000);
   assert.deepEqual(seen.sessions.map(entry => entry.sessionId), [user, empty]);
   assert.equal(seen.outline.aiTitle, "修复登录跳转");
   assert.match(seen.manifest.text, /express/);
@@ -405,7 +420,8 @@ test("enrollment with profile consent has an agent explore each project through 
     const summary = await summaryOf();
     return summary.state === "ready" && summary;
   }, "summary ready");
-  assert.equal(ready.text, "project-a 是登录服务（TypeScript），用户最近在修登录跳转。", "project_finish wins over the last reply");
+  assert.ok(fullSummary.length > 300);
+  assert.equal(ready.text, fullSummary, "the full multi-line project_finish submission wins over the last reply");
   const history = await api("GET", "/console/history?limit=20");
   assert.ok(!history.payload.messages?.some(message => message.source === "system"), "nothing is posted to the main agent");
 
@@ -477,6 +493,34 @@ test("the summary agent skips dispatched sessions, honors its tool budget, and a
   assert.match(failed.error, /gateway down/);
 });
 
+test("project exploration resolves Windows paths on the worker and keeps reads in the declared project", async () => {
+  const workspace = "C:\\Work\\app\\";
+  const reads = [];
+  const deps = {
+    async listFiles(_worker, path, query) {
+      reads.push(path);
+      return { path, entries: query ? [{ name: "main.ts", path: "C:\\Work\\app\\src\\main.ts", kind: "file" }] : [], truncated: false };
+    },
+    async readFile(_worker, path) {
+      reads.push(path);
+      return { text: "main()", size: 6, truncated: false };
+    },
+  };
+  assert.equal((await inspectListDir(deps, "win", workspace, "", 10)).path, ".");
+  assert.equal((await inspectListDir(deps, "win", workspace, "src\\lib", 10)).path, "src/lib");
+  const { matches } = await inspectSearchFiles(deps, "win", workspace, "main", 10);
+  assert.deepEqual(matches, ["src/main.ts"]);
+  assert.equal((await inspectReadFile(deps, "win", workspace, matches[0], 128)).text, "main()");
+  for (const outside of ["..\\other", "../app-copy/file", "C:\\Work\\app2", "D:/Work/app/file", "\\\\other\\share\\file"]) {
+    await assert.rejects(inspectReadFile(deps, "win", workspace, outside, 128), /outside the project/);
+    await assert.rejects(inspectListDir(deps, "win", workspace, outside, 10), /outside the project/);
+  }
+  assert.deepEqual(reads, ["C:\\Work\\app", "C:\\Work\\app\\src\\lib", "C:\\Work\\app", "C:\\Work\\app\\src\\main.ts"]);
+  const unc = workspaceRootHelpers("\\\\server\\share\\project");
+  assert.equal(unc.inside("src/main.ts"), "\\\\server\\share\\project\\src\\main.ts");
+  assert.equal(unc.inside("\\\\server\\other\\project\\src"), null);
+});
+
 test("project summaries reach the routing payloads progressively", () => {
   const dir = mkdtempSync(join(tmpdir(), "sa-profile-"));
   const store = new CenterStore(dir);
@@ -510,6 +554,16 @@ test("project summaries reach the routing payloads progressively", () => {
     assert.equal(detail.profile, undefined);
     assert.equal(detail.note, "晚上关机，不要派长任务");
     assert.equal(inspectDevice(store, registry, "missing"), null);
+    const headline = "superagent 负责跨设备任务调度。";
+    const body = headline + "\n【模块分工】" + "中心调度，设备执行。".repeat(45);
+    registry.startSummary("box-1", "/srv/superagent", "b2");
+    registry.finishSummary("box-1", "/srv/superagent", "b2", body);
+    assert.equal(routingDevices(store, registry)[0].projects[0].summary, headline);
+    assert.equal(inspectDevice(store, registry, "box-1").projectSummaries["/srv/superagent"], body);
+    const atLimit = "字".repeat(SUMMARY_MAX_CHARS - 1) + "📦";
+    registry.startSummary("box-1", "/srv/superagent", "b3");
+    registry.finishSummary("box-1", "/srv/superagent", "b3", atLimit + "多");
+    assert.equal(registry.projectSummary("box-1", "/srv/superagent").text, atLimit);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

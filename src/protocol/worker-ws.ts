@@ -413,6 +413,7 @@ export const centerMessageSchema = z.discriminatedUnion("type", [
     message: z.string().min(1).max(16_384),
     leaseMs: z.number().int().min(1000).max(24 * 60 * 60 * 1000).optional(),
   }),
+  // maxBytes bounds the returned prefix. file_head.size is the original file size.
   z.strictObject({
     type: z.literal("file_read"), requestId: uuidSchema,
     path: z.string().min(1).max(4096), maxBytes: z.number().int().min(1).max(FILE_TRANSFER_MAX_BYTES).optional(),

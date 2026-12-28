@@ -1545,9 +1545,17 @@ button.danger.is-confirming { background: var(--bad); color: #fff; font-weight: 
 .note-form textarea { width: 100%; resize: vertical; }
 .note-actions { display: flex; gap: 0.5rem; }
 .small-note { font-size: 0.8rem; margin: 0; }
-.device-index { border: 1px solid var(--line); border-radius: 10px; padding: 0.65rem 0.8rem; margin: 0.5rem 0 0.75rem; background: var(--bg-2); }
+#sessions-index {
+  max-height: 40%; overflow-y: auto; margin: 0.5rem 0 0.75rem;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2);
+}
+.device-index { padding: 0 0.8rem 0.65rem; }
 .device-index p { margin: 0.3rem 0 0; line-height: 1.6; }
-.device-index-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.project-summary-text { white-space: pre-line; overflow-wrap: anywhere; }
+.device-index-head {
+  position: sticky; top: 0; background: var(--bg-2); padding-top: 0.65rem;
+  display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;
+}
 
 /* Session sync bar on the device card */
 .device-sync { display: flex; flex-direction: column; gap: 0.3rem; margin: 0.5rem 0 0.25rem; }

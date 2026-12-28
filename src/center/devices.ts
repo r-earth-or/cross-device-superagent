@@ -8,9 +8,9 @@
  * worker's bearer token, again stored only as a hash.
  *
  * Project summaries: when a deployed device allowed it, the center writes a
- * short routing summary per project (workspace). It reads that project's
- * description files and session outlines through the worker and makes one
- * model call per project (see project-summary.ts); no task is dispatched.
+ * routing summary per project (workspace). An isolated Pi session explores
+ * files and native sessions through the worker (see project-summary.ts).
+ * No task is dispatched.
  *
  * Notes: the user can write a short note per device ("work laptop, only
  * project A"). It is the only device-level text routing reads.
@@ -28,16 +28,28 @@ import type { CenterStore, StoredProjectSummary } from "./store.js";
 export const ENROLL_TTL_MS = 15 * 60 * 1000;
 export const PROFILE_PENDING_TTL_MS = 15 * 60 * 1000;
 export const NOTE_MAX_CHARS = 500;
-export const SUMMARY_MAX_CHARS = 300;
-/**
- * What a project summary should say. Shared by the summary agent and Dream so
- * both write to the same target; SUMMARY_MAX_CHARS is only the storage cap.
- */
-export const SUMMARY_SPEC = "写成一段话，约 120 个汉字以内，依次说明：这个项目做什么、用什么技术栈（多个子仓库合起来说）；用户最近在这里做什么；看得出时再补一句用户在这个项目里的工作习惯。只写读到的事实，不写文件路径，不逐条罗列细节，不复述密钥、令牌、密码、内网地址等敏感信息。";
+export const SUMMARY_SOFT_CHARS = 500;
+export const SUMMARY_MAX_CHARS = 1000;
 /** Length of a project summary excerpt in the compact routing index. */
 const SUMMARY_CHARS = 60;
 /** Projects with a summary listed per device in the compact routing index. */
 const LEVEL_ONE_PROJECTS = 8;
+
+/** Shared by the project explorer and Dream. The first line doubles as the routing excerpt. */
+export const SUMMARY_SPEC = [
+  `用中文纯文本写，通常在 ${SUMMARY_SOFT_CHARS} 字以内。复杂项目可以展开，最多 ${SUMMARY_MAX_CHARS} 字。信息少就简写，不凑字数。`,
+  `首行用不超过 ${SUMMARY_CHARS} 字的一句话说明项目用途和主要技术栈，方便单独用于任务分派。`,
+  "其余内容按以下顺序分行写，保留方括号内的小标题，缺少依据的整行省略。",
+  "【模块分工】说明核心功能、主要模块或子仓库各自负责什么，以及它们如何配合。",
+  "【近期进展】说明用户最近在推进什么，区分已完成、进行中和待解决的问题。",
+  "【工作约定】记录明确约定或反复出现的开发、测试、部署习惯和限制。",
+  "只写有依据的事实，不写文件路径，不复述密钥、令牌、密码、内网地址等敏感信息。",
+].join("\n");
+
+/** Keep the same Unicode character limit for agent replies and Dream updates. */
+function summaryText(text: string): string {
+  return Array.from(text.trim()).slice(0, SUMMARY_MAX_CHARS).join("");
+}
 
 export interface DeviceOptions {
   /** Worker may discover installed harnesses and install their integration (hooks, project discovery). */
@@ -204,7 +216,7 @@ export class DeviceRegistry {
   finishSummary(workerId: string, workspace: string, buildId: string, text: string): void {
     const current = this.store.getProjectSummary(workerId, workspace);
     if (current?.state === "pending" && current.buildId === buildId) {
-      this.settleSummary(workerId, workspace, current, { state: "ready", text: text.trim().slice(0, SUMMARY_MAX_CHARS) });
+      this.settleSummary(workerId, workspace, current, { state: "ready", text: summaryText(text) });
     }
   }
 
@@ -245,7 +257,7 @@ export class DeviceRegistry {
       const previous = this.store.getProjectSummary(workerId, workspace);
       const next: ProjectSummary = {
         state: "ready",
-        text: text.trim().slice(0, SUMMARY_MAX_CHARS),
+        text: summaryText(text),
         updatedAt: new Date().toISOString(),
       };
       this.store.upsertProjectSummary(workerId, workspace, next);
@@ -276,10 +288,12 @@ export class DeviceRegistry {
 }
 
 function excerpt(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  if (flat.length <= max) return flat;
-  const sentence = flat.slice(0, max).match(/^(.{20,}?[。！？.!?；;])/u)?.[1];
-  return sentence ?? `${flat.slice(0, max - 1)}…`;
+  const firstLine = text.trim().split(/\r?\n/, 1)[0].replace(/\s+/g, " ");
+  const chars = Array.from(firstLine);
+  if (chars.length <= max) return firstLine;
+  // Older summaries are a single paragraph. Prefer a complete sentence when possible.
+  const sentence = chars.slice(0, max).join("").match(/^(.{20,}?[。！？.!?；;])/u)?.[1];
+  return sentence ?? `${chars.slice(0, max - 1).join("")}…`;
 }
 
 /**

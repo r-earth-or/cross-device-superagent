@@ -7,7 +7,7 @@ import type {
   SessionListResult,
 } from "../../protocol/worker-ws.js";
 import type { CenterStore } from "../store.js";
-import type { DeviceRegistry, ProjectSummary } from "../devices.js";
+import { SUMMARY_MAX_CHARS, SUMMARY_SOFT_CHARS, type DeviceRegistry, type ProjectSummary } from "../devices.js";
 import { declaredWorkspaces, type SessionIndex } from "../sessions.js";
 import {
   assertReadableDeclaredWorkspace,
@@ -533,10 +533,13 @@ export function buildDreamTools(ctx: DreamToolContext): ExtraToolSpec[] {
         ctx.stats.updatedProjects.push({ workerId, workspace });
       }
       if (!ctx.stats.updatedDevices.includes(workerId)) ctx.stats.updatedDevices.push(workerId);
-      const warning = cleaned.length > 120
-        ? `Project summary is ${cleaned.length} chars (soft guideline: ~120 chars, single paragraph).`
+      const chars = Array.from(cleaned).length;
+      const warning = chars > SUMMARY_MAX_CHARS
+        ? `Project summary truncated from ${chars} to ${SUMMARY_MAX_CHARS} chars.`
+        : chars > SUMMARY_SOFT_CHARS
+        ? `Project summary is ${chars} chars (soft guideline: ${SUMMARY_SOFT_CHARS} chars).`
         : undefined;
-      return ok({ workerId, workspace, updated: true, chars: cleaned.length, ...(warning && { warning }) });
+      return ok({ workerId, workspace, updated: true, chars: Math.min(chars, SUMMARY_MAX_CHARS), ...(warning && { warning }) });
     },
   };
 

@@ -423,17 +423,17 @@ function projectList(device: CatalogDevice): HTMLElement {
 async function refreshSummaries(workerId: string, workspace?: string): Promise<void> {
   try {
     const { queued } = await postRefreshSummaries(workerId, workspace);
-    toast(workspace ? "已开始生成项目摘要" : queued.length ? `已开始为 ${queued.length} 个项目生成摘要` : "这些项目的摘要已在生成中");
+    toast(workspace ? "项目摘要已加入生成队列" : queued.length ? `已将 ${queued.length} 个项目加入摘要生成队列` : "这些项目的摘要已在生成中");
     invalidate("catalog", "overview", "history");
   } catch (error) {
     showText($("catalog-error"), errorText(error));
   }
 }
 
-function summaryPending(): HTMLElement {
+function summaryPending(hasPrevious: boolean): HTMLElement {
   return h("p", { class: "device-profile is-pending" },
     h("span", { class: "thinking-dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")),
-    h("span", { class: "muted", text: "正在读取项目说明和会话，生成项目摘要…" }));
+    h("span", { class: "muted", text: hasPrevious ? "正在更新，下面是上次生成的摘要…" : "正在生成项目摘要，Pi 会只读查看项目文件和会话…" }));
 }
 
 /**
@@ -452,13 +452,13 @@ function summaryNode(device: CatalogDevice, context: PluginContext): HTMLElement
     })
     : null;
   const body: HTMLElement[] = [];
-  if (summary?.text) body.push(h("p", { text: summary.text }));
-  if (pending) body.push(summaryPending());
-  else if (summary?.state === "failed") {
+  if (pending) body.push(summaryPending(!!summary.text));
+  if (summary?.text) body.push(h("p", { class: "project-summary-text", text: summary.text }));
+  if (summary?.state === "failed") {
     body.push(h("p", { class: "muted small-note", text: summary.text
       ? `上次更新失败${summary.error ? `（${summary.error}）` : ""}，以上是更新前的摘要。`
       : `项目摘要生成失败${summary.error ? `：${summary.error}` : "。"}` }));
-  } else if (!summary?.text) {
+  } else if (!pending && !summary?.text) {
     body.push(h("p", { class: "muted", text: eligible
       ? "还没有项目摘要。生成后，助手分派任务时会先读这段介绍。"
       : "需要启用可读取这个目录的专属插件，才能生成项目摘要。" }));
@@ -535,7 +535,7 @@ async function syncDevice(device: CatalogDevice): Promise<void> {
     const failed = result.workspaces.filter(entry => !entry.ok).length;
     const parts = [added ? `发现 ${added} 个新会话` : "没有新会话"];
     if (result.newProjects.length) parts.push(`发现 ${result.newProjects.length} 个新项目`);
-    if (result.indexing.length) parts.push(`正在为 ${result.indexing.length} 个新项目生成摘要`);
+    if (result.indexing.length) parts.push(`${result.indexing.length} 个项目已加入摘要生成队列`);
     if (failed) parts.push(`${failed} 个项目读取失败`);
     toast(`同步完成：${parts.join("，")}`);
     invalidate("catalog", "history");
@@ -1237,7 +1237,7 @@ function renderDeviceSettings(): void {
       sync ?? h("p", { class: "muted small-note", text: "会话同步不可用。" })),
     h("section", { class: "settings-group" },
       h("h3", { text: "项目摘要" }),
-      h("p", { class: "muted small-note", text: "每个项目一段摘要（各执行端共用），由一个只读的 Agent 浏览项目文件和会话后写成；助手分派任务时先读它。设备本身只保留你写的备注。打开项目可以单独查看和重新生成。" }),
+      h("p", { class: "muted small-note", text: "Pi 只读查看项目文件和会话，为每个项目生成一份各执行端共用的摘要。分派任务时，助手先读首行，按需查看全文。打开项目可以查看和重新生成摘要。" }),
       h("button", {
         type: "button", class: "secondary small", text: "为所有项目重新生成摘要",
         disabled: !device.online, title: device.online ? "" : "设备离线",
@@ -1482,6 +1482,7 @@ function openSessions(device: CatalogDevice, project: Project, projectName: stri
   shown.delete("sessions");
   showList();
   renderSessionIndex();
+  $("sessions-index").scrollTop = 0;
   clear($("session-list"));
   const node = browser();
   node.classList.remove("is-closing");

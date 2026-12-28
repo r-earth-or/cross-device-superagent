@@ -30,12 +30,17 @@ export function centerSessionRefs(store: CenterStore, workerId: string): Set<str
 }
 
 export function workspaceRootHelpers(workspace: string) {
-  const root = workspace.replace(/\/+$/, "") || "/";
+  // Paths belong to the worker. The center may be running on a different OS.
+  const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(workspace) ? path.win32 : path.posix;
+  if (!paths.isAbsolute(workspace)) throw new Error("the project path must be absolute");
+  const root = paths.resolve(workspace);
   const inside = (relative: unknown): string | null => {
-    const target = path.posix.resolve(root, typeof relative === "string" && relative.trim() ? relative.trim() : ".");
-    return target === root || target.startsWith(root === "/" ? "/" : `${root}/`) ? target : null;
+    const target = paths.resolve(root, typeof relative === "string" && relative.trim() ? relative.trim() : ".");
+    const delta = paths.relative(root, target);
+    if (paths.isAbsolute(delta) || delta === ".." || delta.startsWith(".." + paths.sep)) return null;
+    return delta ? target : root;
   };
-  const rel = (absolute: string) => path.posix.relative(root, absolute) || ".";
+  const rel = (absolute: string) => paths.relative(root, absolute).split(paths.sep).join("/") || ".";
   return { root, inside, rel };
 }
 

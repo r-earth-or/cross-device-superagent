@@ -188,13 +188,15 @@ export function createWorkerTunnelHandler(
       send({ type: "file_error", requestId: msg.requestId, status: 400, message: "path is not a regular file" });
       return;
     }
-    if (stat.size > maxBytes) {
-      send({ type: "file_error", requestId: msg.requestId, status: 413, message: `file exceeds ${maxBytes} byte limit` });
+    if (stat.size > FILE_TRANSFER_MAX_BYTES) {
+      send({ type: "file_error", requestId: msg.requestId, status: 413, message: `file exceeds ${FILE_TRANSFER_MAX_BYTES} byte limit` });
       return;
     }
 
     let aborted = false;
-    const stream = createReadStream(targetPath, { highWaterMark: WS_STREAM_CHUNK_BYTES });
+    // Project inspection requests just the prefix. Report the full size in
+    // file_head so the center knows whether the excerpt was truncated.
+    const stream = createReadStream(targetPath, { highWaterMark: WS_STREAM_CHUNK_BYTES, end: maxBytes - 1 });
     const handle = {
       destroy: () => {
         aborted = true;

@@ -629,9 +629,9 @@ test("worker file proxy enforces authorizedRoots and rejects symlink escapes", a
   });
   t.after(() => tunnel.closeAll());
 
-  const runRead = async (id, filePath) => {
+  const runRead = async (id, filePath, maxBytes) => {
     const start = sent.length;
-    await tunnel.handleFileRead({ type: "file_read", requestId: id, path: filePath });
+    await tunnel.handleFileRead({ type: "file_read", requestId: id, path: filePath, maxBytes });
     for (let i = 0; i < 40; i++) {
       const slice = sent.slice(start);
       if (slice.some(m => m.type === "file_end" || m.type === "file_error")) return slice;
@@ -649,6 +649,10 @@ test("worker file proxy enforces authorizedRoots and rejects symlink escapes", a
   // Allowed read and listing inside workspace.
   const okRead = await runRead("r-ok", insideFile);
   assert.ok(okRead.some(m => m.type === "file_end"), "read inside workspace succeeds");
+  const prefix = await runRead("r-prefix", insideFile, 6);
+  assert.deepEqual(prefix.map(m => m.type), ["file_head", "file_chunk", "file_end"]);
+  assert.equal(prefix[0].size, Buffer.byteLength("inside-ok"), "a project excerpt reports the original file size");
+  assert.equal(Buffer.from(prefix[1].data, "base64").toString(), "inside");
   const okList = await runList("l-ok", workspaceDir);
   assert.ok(okList.some(m => m.type === "fs_result"), "list inside workspace succeeds");
 
