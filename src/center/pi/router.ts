@@ -22,8 +22,8 @@ export function watcherLastReport(store: CenterStore, rootId: string): { lastRep
  * The router prompt is assembled here, not by the model's context: it
  * structurally cannot contain worker report bodies, result summaries,
  * evidence or binding details because those never enter the payload. The
- * payload carries the inbox event, the recent main conversation, per-task
- * summaries and a brief device list.
+ * payload carries the inbox event, per-task summaries and a brief device
+ * list. Prior dialogue is already in Pi or available via superagent_history.
  */
 export function routerPayload(
   store: CenterStore,
@@ -32,13 +32,6 @@ export function routerPayload(
   devices?: DeviceRegistry,
   memory?: string,
 ): Record<string, unknown> {
-  const conversation = store.consoleHistory({ limit: 50 }).messages
-    .map(({ role, kind, text, source, createdAt, attachments }) => ({
-      role, kind, text, source, createdAt,
-      // Earlier attachments are context by reference only: their images are
-      // not re-sent, but the paths stay readable in the workspace.
-      ...(attachments?.length && { attachments: attachments.map(({ name, mime, size, path }) => ({ name, mime, size, path })) }),
-    }));
   // Keep historical tasks distinct from the router's active work. A recent
   // completed task with a usable binding can still receive a related follow-up.
   const { taskHint = null, newTask, source } = event.body as { taskHint?: string | null; newTask?: boolean; source?: string };
@@ -81,7 +74,6 @@ export function routerPayload(
   return {
     routerEvent: { eventId: event.id, kind: event.kind, body: event.body, createdAt: event.createdAt },
     pendingProgressReports: store.pendingRouterReports(),
-    conversation,
     tasks,
     ...(recentTasksWithSessions.length && { recentTasksWithSessions }),
     workers,

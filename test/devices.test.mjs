@@ -11,6 +11,7 @@ import { startCenter } from "../dist/center/index.js";
 import { SUMMARY_SYSTEM_PROMPT } from "../dist/center/project-summary.js";
 import { inspectListDir, inspectReadFile, inspectSearchFiles, workspaceRootHelpers } from "../dist/center/edge-inspect.js";
 import { CenterStore } from "../dist/center/store.js";
+import { projectsTool } from "../dist/center/pi/routing-tools.js";
 import {
   DeviceRegistry, PROFILE_PENDING_TTL_MS, SUMMARY_MAX_CHARS, SUMMARY_SPEC, inspectDevice, routingDevices,
 } from "../dist/center/devices.js";
@@ -539,12 +540,16 @@ test("project summaries reach the routing payloads progressively", () => {
     const summary = registry.projectSummary("box-1", "/srv/superagent");
     assert.equal(summary.state, "ready");
     assert.deepEqual([...registry.projectSummaries("box-1").keys()], ["/srv/superagent"]);
-    // Level one: short per-project summaries plus the user's note.
+    // Only user instructions and device details accompany an event.
     registry.setNote("box-1", "晚上关机，不要派长任务");
     const [device] = routingDevices(store, registry);
-    assert.equal(device.projects.length, 1);
-    assert.equal(device.projects[0].path, "/srv/superagent");
-    assert.ok(device.projects[0].summary.length <= 60);
+    assert.equal(device.projects, undefined);
+    const tool = projectsTool(store, registry);
+    const search = params => JSON.parse(tool.execute("lookup", params).content[0].text);
+    const preview = search({ keyword: "NODE" }).projects;
+    assert.equal(preview.length, 1);
+    assert.equal(preview[0].workspace, "/srv/superagent");
+    assert.ok(preview[0].summary.length <= 60);
     assert.equal(device.note, "晚上关机，不要派长任务");
     assert.equal(device.summary, undefined, "no device-level summary");
     assert.equal(device.workspaceCount, 2);
@@ -558,12 +563,19 @@ test("project summaries reach the routing payloads progressively", () => {
     const body = headline + "\n【模块分工】" + "中心调度，设备执行。".repeat(45);
     registry.startSummary("box-1", "/srv/superagent", "b2");
     registry.finishSummary("box-1", "/srv/superagent", "b2", body);
-    assert.equal(routingDevices(store, registry)[0].projects[0].summary, headline);
+    assert.equal(search({ keyword: "设备执行" }).projects[0].summary, headline);
+    assert.equal(search({ workerId: "box-1", workspace: "/srv/superagent" }).summary, body);
+    store.setProjectName("box-1", "/srv/other", "另一个项目");
+    assert.equal(search({ keyword: "另一个" }).projects[0].workspace, "/srv/other");
+    assert.equal(search({ keyword: "other" }).projects[0].summary, null);
     assert.equal(inspectDevice(store, registry, "box-1").projectSummaries["/srv/superagent"], body);
     const atLimit = "字".repeat(SUMMARY_MAX_CHARS - 1) + "📦";
     registry.startSummary("box-1", "/srv/superagent", "b3");
     registry.finishSummary("box-1", "/srv/superagent", "b3", atLimit + "多");
     assert.equal(registry.projectSummary("box-1", "/srv/superagent").text, atLimit);
+    store.setPluginDisabled("box-1", "claude-code", true);
+    assert.deepEqual(search({}).projects, []);
+    assert.ok(search({ workerId: "box-1", workspace: "/srv/superagent" }).error);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

@@ -28,6 +28,7 @@ import {
   type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
 import type { ModelAccessStore } from "../models.js";
+import { durableEvent, trimSavedSnapshots, withCurrentSnapshot } from "./routing-context.js";
 
 export function watcherModelEnv(): { provider: string; model: string } {
   return {
@@ -194,7 +195,7 @@ export function createSdkSessionFactory(deps: {
     const inspectTool = !isDream && inspect ? {
       name: INSPECT_TOOL,
       label: "Read one device in detail",
-      description: "Level two of progressive device routing: return one device's project summaries, the user's note and its enabled plugins with declared workspaces. Read-only. Use it when the compact workers index cannot decide, or before targeting a specific workspace.",
+      description: "Read one device's full project summaries, note, enabled plugins and declared workspaces. For a single project use superagent_projects.",
       parameters: inspectSchema,
       async execute(_id: string, params: InspectParams) {
         const outcome = inspect(params);
@@ -210,7 +211,12 @@ export function createSdkSessionFactory(deps: {
       ...(inspectTool ? [inspectTool.name] : []),
       ...extraTools.map(extra => extra.name),
     ];
+    // Each slot serializes prompts and owns its own transient snapshot.
+    let current: { stored: string; full: string } | undefined;
     const registerRoleTool = (pi: ExtensionAPI) => {
+      if (!isDream) pi.on("context", event => {
+        if (current) return withCurrentSnapshot(event, current.stored, current.full);
+      });
       if (roleToolSpec) pi.registerTool(roleToolSpec as never);
       if (inspectTool) pi.registerTool(inspectTool as never);
       for (const extra of extraTools) pi.registerTool(extra as never);
@@ -250,6 +256,7 @@ export function createSdkSessionFactory(deps: {
       logError(`opening saved ${input.role} Pi session; starting a new session`, err);
       sessionManager = SessionManager.create(sessionCwd, input.sessionDir);
     }
+    if (input.savedFile && input.role !== "dream") trimSavedSnapshots(sessionManager, input.role);
     const created = await createAgentSession({
       cwd: sessionCwd,
       modelRuntime: rt,
@@ -303,6 +310,16 @@ export function createSdkSessionFactory(deps: {
       throw error;
     }
     const prompt = session.prompt.bind(session);
+    const send: typeof session.prompt = async (text, options) => {
+      const stored = input.role === "dream" ? text : durableEvent(input.role, text);
+      if (stored === text) return prompt(text, options);
+      current = { stored, full: text };
+      try {
+        await prompt(stored, options);
+      } finally {
+        current = undefined;
+      }
+    };
     let lastTurnText: string | undefined;
     session.getLastAssistantText = () => lastTurnText;
     session.prompt = async (text, options) => {
@@ -317,7 +334,7 @@ export function createSdkSessionFactory(deps: {
         await session.setModel(primary);
       }
       const startIndex = session.messages.length;
-      await prompt(text, options);
+      await send(text, options);
       let added = session.messages.slice(startIndex);
       let outcome = extractTurnOutcome(added);
       if (outcome.error && session.isIdle && !added.some(m => (m as { role?: string } | null)?.role === "toolResult")) {
@@ -326,7 +343,7 @@ export function createSdkSessionFactory(deps: {
         for (const fallback of fallbacks) {
           await session.setModel(fallback);
           const retryStart = session.messages.length;
-          await prompt(text, options);
+          await send(text, options);
           added = session.messages.slice(retryStart);
           outcome = extractTurnOutcome(added);
           if (!outcome.error) break;

@@ -470,7 +470,7 @@ test("dream: isolated dream Pi session reads main, watcher, and multi-harness ed
   assert.ok(!outputs.some(output => output.source === "dream" || /^(memory\/|outputs\/dream\/)/.test(output.path ?? "")));
   assert.ok(!existsSync(join(dir, "center", "workspace", "outputs", "dream")));
 
-  // Verify user's device note is untouched while project summary updated on catalog & level-1 routing.
+  // The user's device note is untouched while the catalog summary updates.
   const dreamStatus = await api("GET", "/console/dream");
   assert.equal(dreamStatus.status, 200);
   assert.match(dreamStatus.payload.memoryPreview, /Superagent Memory Index/);
@@ -490,7 +490,7 @@ test("dream: isolated dream Pi session reads main, watcher, and multi-harness ed
     assert.match(ctxSummary?.text ?? "", /mTLS 改造与单测/);
   }
 
-  // Verify main router receives MEMORY.md AND updated Level-1 project summary in subsequent routerPayload.
+  // The current index is visible immediately. Project summaries require a lookup.
   const beforePayloads = state.mainPayloads.length;
   await api("POST", "/console/messages", { requestId: randomUUID(), text: "我最近在忙啥？", source: "web" });
   await until(() => state.mainPayloads.length > beforePayloads, "main payload after dream");
@@ -499,7 +499,11 @@ test("dream: isolated dream Pi session reads main, watcher, and multi-harness ed
   assert.match(latestPayload.memory.index, /mTLS 认证改造/);
   assert.equal(latestPayload.memory.topicsDir, "memory/topics");
   const routedDev = latestPayload.workers.find(w => w.workerId === workerId);
-  assert.ok(routedDev?.projects?.some(p => p.path === WORKSPACE && /认证服务仓库/.test(p.summary)));
+  assert.ok(routedDev);
+  assert.equal(routedDev.projects, undefined);
+  const projects = state.mainTools.find(tool => tool.name === "superagent_projects");
+  const lookup = await projects.execute("read", { workerId, workspace: WORKSPACE });
+  assert.match(JSON.parse(lookup.content[0].text).summary, /认证服务仓库/);
 });
 
 test("main output tool publishes a named file, local website routes, and deployed links", async t => {

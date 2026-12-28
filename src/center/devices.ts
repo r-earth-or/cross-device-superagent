@@ -15,10 +15,8 @@
  * Notes: the user can write a short note per device ("work laptop, only
  * project A"). It is the only device-level text routing reads.
  *
- * Routing reads devices progressively: the payloads carry a compact index
- * (name, online, harnesses, short project summaries, note), `inspectDevice` returns
- * the project summaries and workspace declarations on demand, and individual
- * sessions are read through the context query or a review step.
+ * Routing carries device availability, enabled harnesses and user notes.
+ * Project search, device details and native sessions are read on demand.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { matchesSecret } from "../shared/auth.js";
@@ -30,10 +28,8 @@ export const PROFILE_PENDING_TTL_MS = 15 * 60 * 1000;
 export const NOTE_MAX_CHARS = 500;
 export const SUMMARY_SOFT_CHARS = 500;
 export const SUMMARY_MAX_CHARS = 1000;
-/** Length of a project summary excerpt in the compact routing index. */
+/** Length of a project summary excerpt in search results. */
 const SUMMARY_CHARS = 60;
-/** Projects with a summary listed per device in the compact routing index. */
-const LEVEL_ONE_PROJECTS = 8;
 
 /** Shared by the project explorer and Dream. The first line doubles as the routing excerpt. */
 export const SUMMARY_SPEC = [
@@ -287,7 +283,8 @@ export class DeviceRegistry {
   }
 }
 
-function excerpt(text: string, max: number): string {
+export function projectExcerpt(text: string): string {
+  const max = SUMMARY_CHARS;
   const firstLine = text.trim().split(/\r?\n/, 1)[0].replace(/\s+/g, " ");
   const chars = Array.from(firstLine);
   if (chars.length <= max) return firstLine;
@@ -296,28 +293,16 @@ function excerpt(text: string, max: number): string {
   return sentence ?? `${chars.slice(0, max - 1).join("")}…`;
 }
 
-/**
- * Level one of progressive routing: the compact device index both routing
- * prompts (main router and task watchers) always carry. Enabled plugins are
- * listed by id and capability only; the profile is cut to a one-line
- * summary. The user's note is kept whole: it is short and it is the user's
- * own routing instruction. Everything else comes from inspectDevice.
- */
+/** Keep user routing instructions whole. Never load project summaries on a wake. */
 export function routingDevices(store: CenterStore, devices: DeviceRegistry): Array<Record<string, unknown>> {
   return store.catalog().devices.map(({ workerId, hostname, displayName, online, plugins }) => {
     const note = devices.note(workerId);
     const enabled = plugins.filter(plugin => !plugin.disabled);
     const workspaces = [...new Set(enabled.flatMap(plugin => (plugin.contexts ?? []).map(context => context.path)))];
-    const summaries = devices.projectSummaries(workerId);
-    const projects = workspaces.flatMap(path => {
-      const text = summaries.get(path)?.text;
-      return text ? [{ path, summary: excerpt(text, SUMMARY_CHARS) }] : [];
-    }).slice(0, LEVEL_ONE_PROJECTS);
     return {
       workerId, hostname, ...(displayName && { displayName }), online,
       plugins: enabled.map(plugin => ({ id: plugin.id, capabilities: plugin.capabilities })),
       ...(workspaces.length && { workspaceCount: workspaces.length }),
-      ...(projects.length && { projects }),
       ...(note && { note }),
     };
   });

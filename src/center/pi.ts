@@ -22,6 +22,7 @@ import {
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { Slot, type Turn } from "./pi/slot.js";
 import { nativeSessionsTool, type WorkerContextQuery } from "./pi/native-sessions.js";
+import { historyTool, projectsTool } from "./pi/routing-tools.js";
 import { createSdkSessionFactory } from "./pi/session-factory.js";
 import { applyRoute, routerPayload, watcherLastReport } from "./pi/router.js";
 import { DeviceRegistry, inspectDevice } from "./devices.js";
@@ -314,7 +315,8 @@ export function createPiBridge(
       : { ok: false, message: `unknown worker ${workerId}` };
   };
 
-  const extraTools = options.queryContext ? [nativeSessionsTool(store, options.queryContext)] : undefined;
+  const extraTools = [projectsTool(store, devices)];
+  if (options.queryContext) extraTools.push(nativeSessionsTool(store, options.queryContext));
   const watchers = new WatcherManager({
     store,
     devices,
@@ -340,7 +342,7 @@ export function createPiBridge(
     factory,
     route: makeRoute,
     inspect,
-    extraTools: [...(extraTools ?? []), ...(options.outputTool ? [options.outputTool] : [])],
+    extraTools: [...extraTools, historyTool(store), ...(options.outputTool ? [options.outputTool] : [])],
     onSessionFile: file => store.setMeta(MAIN_SESSION_KEY, file),
     onActivityChange: () => options.onVisibleChange?.(),
   });

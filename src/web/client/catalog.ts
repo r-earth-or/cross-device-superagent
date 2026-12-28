@@ -460,7 +460,7 @@ function summaryNode(device: CatalogDevice, context: PluginContext): HTMLElement
       : `项目摘要生成失败${summary.error ? `：${summary.error}` : "。"}` }));
   } else if (!pending && !summary?.text) {
     body.push(h("p", { class: "muted", text: eligible
-      ? "还没有项目摘要。生成后，助手分派任务时会先读这段介绍。"
+      ? "还没有项目摘要。生成后，助手可以在分派任务时按需查询。"
       : "需要启用可读取这个目录的专属插件，才能生成项目摘要。" }));
   }
   return h("div", { class: "device-index" },
@@ -1237,7 +1237,7 @@ function renderDeviceSettings(): void {
       sync ?? h("p", { class: "muted small-note", text: "会话同步不可用。" })),
     h("section", { class: "settings-group" },
       h("h3", { text: "项目摘要" }),
-      h("p", { class: "muted small-note", text: "Pi 只读查看项目文件和会话，为每个项目生成一份各执行端共用的摘要。分派任务时，助手先读首行，按需查看全文。打开项目可以查看和重新生成摘要。" }),
+      h("p", { class: "muted small-note", text: "Pi 只读查看项目文件和会话，为每个项目生成一份各执行端共用的摘要。助手按需搜索项目，搜索结果展示摘要首行，选中项目后可读全文。打开项目可以查看和重新生成摘要。" }),
       h("button", {
         type: "button", class: "secondary small", text: "为所有项目重新生成摘要",
         disabled: !device.online, title: device.online ? "" : "设备离线",

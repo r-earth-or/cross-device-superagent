@@ -478,7 +478,7 @@ test("the watcher prompt carries the catalog view without disabled plugins", asy
   const factory = async input => ({
     input, sessionId: `fake-${input.role}`, sessionFile: input.savedFile ?? `fake-${input.role}`,
     async prompt(text) {
-      prompts.push({ role: input.role, text });
+      prompts.push({ role: input.role, text, tools: input.extraTools.map(tool => tool.name) });
       const payload = JSON.parse(text);
       if (payload.coordination) {
         input.decide({ taskId: payload.coordination.taskId, eventId: payload.coordination.eventId,
@@ -518,6 +518,11 @@ test("the watcher prompt carries the catalog view without disabled plugins", asy
   assert.deepEqual(watcherPrompt.workers, index);
   const routerPrompt = JSON.parse(prompts.find(prompt => prompt.role === "main").text);
   assert.deepEqual(routerPrompt.workers, index);
+  assert.equal(routerPrompt.conversation, undefined);
+  for (const { role, tools } of prompts) {
+    assert.ok(tools.includes("superagent_projects"));
+    assert.equal(tools.includes("superagent_history"), role === "main");
+  }
 });
 
 test("cancelling a task settles its waiting dispatch row as cancelled", t => {
